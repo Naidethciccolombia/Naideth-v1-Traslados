@@ -949,8 +949,11 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 if (string.IsNullOrWhiteSpace(code))
                     continue;
 
-                int.TryParse(pregunta.Element("RPH")?.Value ?? "0", out var rph);
-                var nombre = pregunta.Element("Name")?.Value ?? string.Empty;
+                var rphElemento = pregunta.Elements().FirstOrDefault(e => e.Name.LocalName == "RPH");
+                var nameElemento = pregunta.Elements().FirstOrDefault(e => e.Name.LocalName == "Name");
+
+                int.TryParse(rphElemento?.Value ?? "0", out var rph);
+                var nombre = nameElemento?.Value ?? string.Empty;
 
                 preguntas.Add(new PreguntaCommit(code, rph, nombre));
             }
@@ -995,7 +998,13 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                         .Select(p => p.Documento));
                 }
 
-                respuestas.Add(new CommitAnswer { Code = pregunta.Code, RPH = pregunta.RPH, Value = valor });
+                respuestas.Add(new CommitAnswer
+                {
+                    Code = pregunta.Code,
+                    RPH = pregunta.RPH,
+                    RPHSpecified = pregunta.RPH > 0,
+                    Value = valor
+                });
             }
 
             return respuestas;

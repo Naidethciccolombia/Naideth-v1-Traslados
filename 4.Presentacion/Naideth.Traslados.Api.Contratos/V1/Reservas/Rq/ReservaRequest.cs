@@ -34,6 +34,15 @@ namespace Naideth.Traslados.Api.Contratos.V1.Reservas.Rq
         [JsonPropertyName("pasajeros")]
         public required List<PasajeroReservaRequest> Pasajeros { get; set; } 
 
+        [JsonPropertyName("numeroVuelo")]
+        public string? NumeroVuelo { get; set; }
+
+        [JsonPropertyName("aerolinea")]
+        public string? Aerolinea { get; set; }
+
+        [JsonPropertyName("ciudadOrigenVuelo")]
+        public string? CiudadOrigenVuelo { get; set; }
+
     } 
-    
+
 }

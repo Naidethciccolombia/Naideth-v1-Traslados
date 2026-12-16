@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Naideth.Central.Dominio.Aerolineas;
 using Naideth.Central.Dominio.Aeropuertos;
 using Naideth.Central.Dominio.Alimentaciones;
+using Naideth.Central.Dominio.CategoriasProductoMarkUps;
 using Naideth.Central.Dominio.Ciudades;
 using Naideth.Central.Dominio.CiudadesAeropuertos;
 using Naideth.Central.Dominio.CiudadesIntegraciones;
@@ -225,6 +226,16 @@ namespace Naideth.Traslados.Infrastructura.AccesoDatos
             modelBuilder.Entity<Hotel>().HasKey(r => r.IdHotel);
             #endregion Hoteles
 
+            #region CategoriasProductoMarkUp
+            // Configurar la clave primaria
+            modelBuilder.Entity<CategoriasProductoMarkUp>().HasKey(r => r.IdCategoriaProductoMk);
+            #endregion CategoriasProductoMarkUp
+
+            #region PaqueteCategoriaProductoMarkup
+            // Configurar la clave primaria
+            modelBuilder.Entity<Naideth.Central.Dominio.PaqueteCategoriasProductoMarkups.PaqueteCategoriaProductoMarkup>()
+                .HasKey(r => r.IdPaqueteCategoriaProductoMarkup);
+            #endregion PaqueteCategoriaProductoMarkup
 
         }
         public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken)

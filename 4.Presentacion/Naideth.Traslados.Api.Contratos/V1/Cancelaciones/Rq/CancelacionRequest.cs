@@ -16,6 +16,12 @@ namespace Naideth.Traslados.Api.Contratos.V1.Cancelaciones.Rq
         [Required]
         [JsonPropertyName("localizador")]
         public required string Localizador { get; set; }
+        [JsonPropertyName("idServicio")]
+        public string? IdServicio { get; set; }
+        [JsonPropertyName("nombre")]
+        public string? Nombre { get; set; }
+        [JsonPropertyName("apellido")]
+        public string? Apellido { get; set; }
 
     }
   

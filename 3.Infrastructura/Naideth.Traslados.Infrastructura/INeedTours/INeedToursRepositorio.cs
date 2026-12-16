@@ -976,6 +976,9 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 concepto.Guests.Add(guest);
             }
 
+            if (!string.IsNullOrWhiteSpace(peticion.NumeroVuelo))
+                concepto.Transfer = new CommitTransfer { TransportData = peticion.NumeroVuelo };
+
             objRequest.Concepts.Add(concepto);
 
             return rq;

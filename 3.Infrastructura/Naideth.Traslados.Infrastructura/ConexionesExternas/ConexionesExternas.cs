@@ -29,6 +29,7 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _httpClient.DefaultRequestHeaders.ConnectionClose = false; // Forzar Keep-Alive
         }
+
         public async Task<ResponseTravelKitStatusDTO> PeticionExternaTravelKitGetAsync(
    Guid IdBusqueda, string referencia, string codigo,
    Dictionary<string, string> headers, List<string> parameters, string Url, string verb,
@@ -46,7 +47,7 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
                 }
 
                 using var httpRequest = new HttpRequestMessage(new HttpMethod(verb), Url);
-              
+
                 foreach (var header in headers.Where(h => h.Key != "Content-Type"))
                 {
                     httpRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
@@ -76,16 +77,29 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
                 if (!response.IsSuccessStatusCode)
                 {
 
-                    string error = string.Empty;
+                    var error = "Respuesta no válida";
                     if (result.Data != null)
                     {
                         try
                         {
-                            error = result.Data.errors[0].message.ToString();
+                            var data = result.Data;
+                            var errores = data["errors"];
+                            var errorCampo = data["error"];
+                            var mensaje = data["message"];
+
+                            if (errores is Newtonsoft.Json.Linq.JArray array && array.Count > 0 && array[0]?["message"] != null)
+                                error = array[0]!["message"]!.ToString();
+                            else if (mensaje != null && mensaje.Type != Newtonsoft.Json.Linq.JTokenType.Null)
+                                error = mensaje.ToString();
+                            else if (errorCampo is Newtonsoft.Json.Linq.JObject obj && obj["message"] != null)
+                                error = obj["message"]!.ToString();
+                            else if (errorCampo != null && errorCampo.Type != Newtonsoft.Json.Linq.JTokenType.Null && errorCampo.Type != Newtonsoft.Json.Linq.JTokenType.Object)
+                                error = errorCampo.ToString();
+                            else if (errorCampo is Newtonsoft.Json.Linq.JObject obj2)
+                                error = obj2.ToString();
                         }
                         catch
                         {
-                            error = result.Data.error.message.ToString();
                         }
                     }
                     result.Ex = new Exception($"Error {response.StatusCode} {error}");
@@ -104,8 +118,6 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
                 _logger.LogWarning($"IdBusqueda: {IdBusqueda}, Integracion: {codigo}, Error en petición externa {ex.Message} ");
                 result.Ex = ex;
             }
-
-
 
             return result;
         }
@@ -158,16 +170,29 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
                 if (!response.IsSuccessStatusCode)
                 {
 
-                    string error = string.Empty;
+                    var error = "Respuesta no válida";
                     if (result.Data != null)
                     {
                         try
                         {
-                            error = result.Data.errors[0].message.ToString();
+                            var cuerpo = result.Data;
+                            var errores = cuerpo["errors"];
+                            var errorCampo = cuerpo["error"];
+                            var mensaje = cuerpo["message"];
+
+                            if (errores is Newtonsoft.Json.Linq.JArray array && array.Count > 0 && array[0]?["message"] != null)
+                                error = array[0]!["message"]!.ToString();
+                            else if (mensaje != null && mensaje.Type != Newtonsoft.Json.Linq.JTokenType.Null)
+                                error = mensaje.ToString();
+                            else if (errorCampo is Newtonsoft.Json.Linq.JObject obj && obj["message"] != null)
+                                error = obj["message"]!.ToString();
+                            else if (errorCampo != null && errorCampo.Type != Newtonsoft.Json.Linq.JTokenType.Null && errorCampo.Type != Newtonsoft.Json.Linq.JTokenType.Object)
+                                error = errorCampo.ToString();
+                            else if (errorCampo is Newtonsoft.Json.Linq.JObject obj2)
+                                error = obj2.ToString();
                         }
                         catch
                         {
-                            error = result.Data.error.message.ToString();
                         }
                     }
                     result.Ex = new Exception($"Error {response.StatusCode} {error}");
@@ -186,8 +211,6 @@ namespace Naideth.Traslados.Infrastructura.ConexionesExternas
                 _logger.LogWarning($"IdBusqueda: {IdBusqueda}, Integracion: {codigo}, Error en petición externa {ex.Message} ");
                 result.Ex = ex;
             }
-
-
 
             return result;
         }

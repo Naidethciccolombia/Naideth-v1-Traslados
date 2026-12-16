@@ -44,7 +44,7 @@ namespace Naideth.Traslados.Aplicacion.Componentes.Civitatis
             var stopwatch = Stopwatch.StartNew();
 
             var credencial = listaCredenciales?
-                .FirstOrDefault(cr => cr.CodigoIntegrador == CodigoIntegracion);
+                .FirstOrDefault(cr => cr.codigo == CodigoIntegracion);
 
             const string evento = "Busqueda";
 
@@ -106,13 +106,16 @@ namespace Naideth.Traslados.Aplicacion.Componentes.Civitatis
             var stopwatch = Stopwatch.StartNew();
 
             var credencial = listaCredenciales?
-                .FirstOrDefault(cr => cr.CodigoIntegrador == CodigoIntegracion);
+                .FirstOrDefault(cr => cr.codigo == CodigoIntegracion);
 
             if (credencial == null)
             {
                 _logger.CredencialesNoEncontradas(referencia, idBusqueda, evento, CodigoIntegracion);
                 return new PreReservaResponseDTO(Estado.ERROR, null);
             }
+
+            _logger.FinPeticionGds(referencia, idBusqueda, evento, CodigoIntegracion, 0,
+                $"DIAG PRE-RESERVA: codigo={credencial.codigo} | nombre={credencial.nombre} | EndPoint={credencial.EndPoint} | Usuario={credencial.Usuario}");
 
             try
             {
@@ -170,7 +173,7 @@ namespace Naideth.Traslados.Aplicacion.Componentes.Civitatis
             var stopwatch = Stopwatch.StartNew();
 
             var credencial = listaCredenciales?
-                .FirstOrDefault(cr => cr.CodigoIntegrador == CodigoIntegracion);
+                .FirstOrDefault(cr => cr.codigo == CodigoIntegracion);
 
             if (credencial == null)
             {
@@ -226,7 +229,7 @@ namespace Naideth.Traslados.Aplicacion.Componentes.Civitatis
             var stopwatch = Stopwatch.StartNew();
 
             var credencial = listaCredenciales?
-                .FirstOrDefault(cr => cr.CodigoIntegrador == CodigoIntegracion);
+                .FirstOrDefault(cr => cr.codigo == CodigoIntegracion);
 
             if (credencial == null)
             {

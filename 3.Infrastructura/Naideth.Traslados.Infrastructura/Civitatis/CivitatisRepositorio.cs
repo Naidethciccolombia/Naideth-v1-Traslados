@@ -47,6 +47,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
         private const string CategoriaTraslado = "Traslado";
         private const string TipoAdulto = "ADT";
         private const string RutaCotizar = "/transfers/quotes";
+        private const string RutaAutenticacion = "/auth";
         private const string RutaReservar = "/transfers/bookings";
         private const string RutaConfirmarCarrito = "/cart/{0}/confirm";
         private const string RutaCancelarItems = "/bookings/{0}/items";
@@ -295,22 +296,48 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             return credencial.credencial.FirstOrDefault(c => c.nombre.Equals("Idioma", StringComparison.CurrentCultureIgnoreCase))?.valor ?? IdiomaPorDefecto;
         }
 
-        private static string ObtenerToken(IntegracionDTO credencial)
+        private async Task<string?> ObtenerTokenAutenticacionAsync(IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
-            var token = credencial.credencial.FirstOrDefault(c =>
-                c.nombre.Equals("Token", StringComparison.CurrentCultureIgnoreCase) ||
-                c.nombre.Equals("Jwt", StringComparison.CurrentCultureIgnoreCase) ||
-                c.nombre.Equals("Authorization", StringComparison.CurrentCultureIgnoreCase))?.valor;
+            var cacheKey = $"TRASLADO:CIV:AuthToken:{credencial.Usuario}";
 
-            if (!string.IsNullOrWhiteSpace(token))
-                return token;
+            var enCache = await _cacheServicio.GetAsync<string>(cacheKey, TokenCancelacion).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(enCache))
+                return enCache;
 
-            return string.IsNullOrWhiteSpace(credencial.Clave) ? string.Empty : credencial.Clave;
+            var dataJson = JsonSerializer.Serialize(new { username = credencial.Usuario, password = credencial.Clave }, OpcionesJsonReserva);
+            var url = $"{ObtenerEndpointConfirmacion(credencial)}{RutaAutenticacion}";
+
+            var respuesta = await _conexionesExternasRepositorio.PeticionExternaTravelKitAsync(
+                Guid.Empty, "Autenticacion", credencial.codigo,
+                new StringContent(dataJson, Encoding.UTF8, "application/json"),
+                new Dictionary<string, string> { { "Accept", "application/json" } },
+                new List<string>(), url, "POST", TokenCancelacion, TimeOutSegundos, false).ConfigureAwait(false);
+
+            if (respuesta == null || respuesta.Status != true || respuesta.Ex != null)
+                return null;
+
+            var auth = Deserializar<AuthRs>(respuesta.Data?.ToString());
+            if (string.IsNullOrWhiteSpace(auth?.Token))
+                return null;
+
+            var ttl = TimeSpan.FromMinutes(50);
+
+            DateTimeOffset expiracion;
+            if (DateTimeOffset.TryParse(auth.ExpiresIn, CultureInfo.InvariantCulture, DateTimeStyles.None, out expiracion) && expiracion > DateTimeOffset.UtcNow)
+            {
+                ttl = expiracion - DateTimeOffset.UtcNow - TimeSpan.FromMinutes(5);
+                if (ttl <= TimeSpan.Zero)
+                    ttl = TimeSpan.FromMinutes(50);
+            }
+
+            await _cacheServicio.SetAsync(cacheKey, auth.Token, ttl, TokenCancelacion).ConfigureAwait(false);
+
+            return auth.Token;
         }
 
-        private static Dictionary<string, string> CrearHeaders(IntegracionDTO credencial) => new Dictionary<string, string>
+        private static Dictionary<string, string> CrearHeaders(string tokenAuth) => new Dictionary<string, string>
         {
-            { "Authorization", $"bearer {ObtenerToken(credencial)}" },
+            { "Authorization", $"bearer {tokenAuth}" },
             { "Accept", "application/json" }
         };
 
@@ -336,10 +363,14 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             using var ctsTimeout = CancellationTokenSource.CreateLinkedTokenSource(TokenCancelacion);
             ctsTimeout.CancelAfter(TimeSpan.FromSeconds(TimeOutSegundos));
 
+            var tokenAuth = await ObtenerTokenAutenticacionAsync(credencial, TokenCancelacion).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(tokenAuth))
+                return new ResponseTravelKitStatusDTO { Status = false, Ex = new Exception("Civitatis: no fue posible autenticarse en POST /auth.") };
+
             var contenido = bodyJson == null ? null : new StringContent(bodyJson, Encoding.UTF8, "application/json");
 
             return await _conexionesExternasRepositorio.PeticionExternaTravelKitAsync(
-                id, referencia, credencial.codigo, contenido!, CrearHeaders(credencial), new List<string>(), url, metodo,
+                id, referencia, credencial.codigo, contenido!, CrearHeaders(tokenAuth), new List<string>(), url, metodo,
                 ctsTimeout.Token, TimeOutSegundos, false).ConfigureAwait(false);
         }
 
@@ -668,7 +699,8 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 if (!string.IsNullOrWhiteSpace(confirmacion.BookingId))
                     _logger.FinPeticionGds(busqueda.Referencia, idPreReserva, evento, credencial.codigo, 0, $"Civitatis reserva confirmada bookingId={confirmacion.BookingId} cartId={cartId}");
 
-                await CachearConfirmacionAsync(cartId, confirmacion, credencial, TokenCancelacion).ConfigureAwait(false);
+                if (confirmacion.Respuesta != null)
+                    await CachearConfirmacionAsync(cartId, confirmacion.Respuesta, credencial, TokenCancelacion).ConfigureAwait(false);
 
                 stopwatchTotal.Stop();
                 _logger.Respuesta(busqueda.Referencia, idPreReserva, evento, stopwatchTotal.Elapsed.TotalSeconds, 1);
@@ -762,16 +794,19 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             // Requisitos de cada tramo desde la cotizacion cacheada.
             var requisitos = await ObtenerRequisitosCotizacionAsync(quoteId, TokenCancelacion).ConfigureAwait(false);
 
+            _logger.FinPeticionGds(busqueda.Referencia, peticion.IdPreReserva, "Reserva", credencial.codigo, 0,
+                $"DIAG BOOK: quoteId={quoteId} | requisitos={(requisitos == null ? "NULL" : string.Join("|", requisitos.SelectMany(x => x)))} | numeroVuelo={peticion.NumeroVuelo ?? "(null)"}");
+
             var rq = new ReservarRq
             {
                 QuoteId = quoteId,
                 Holder = ObtenerTitular(peticion),
-                OutboundDetails = await ObjetoDetallesTransferAsync(trayectos[0], requisitos?.ElementAtOrDefault(0), peticion.Observaciones, busqueda, credencial, TokenCancelacion).ConfigureAwait(false)
+                OutboundDetails = await ObjetoDetallesTransferAsync(trayectos[0], requisitos?.ElementAtOrDefault(0), peticion.Observaciones, peticion.NumeroVuelo, peticion.Aerolinea, peticion.CiudadOrigenVuelo, busqueda, credencial, TokenCancelacion).ConfigureAwait(false)
             };
 
             if (trayectos.Count > 1)
             {
-                rq.InboundDetails = await ObjetoDetallesTransferAsync(trayectos[1], requisitos?.ElementAtOrDefault(1), null, busqueda, credencial, TokenCancelacion).ConfigureAwait(false);
+                rq.InboundDetails = await ObjetoDetallesTransferAsync(trayectos[1], requisitos?.ElementAtOrDefault(1), null, null, null, null, busqueda, credencial, TokenCancelacion).ConfigureAwait(false);
             }
 
             var addons = peticion.Pasajeros?
@@ -792,24 +827,44 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
         {
             var jsonCotizacion = await _cacheServicio.GetAsync<string>($"{PrefijoCacheCotizacion}{quoteId}", TokenCancelacion).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(jsonCotizacion))
+            {
+                _logger.ErrorLog(quoteId, Guid.Empty, "Reserva", "CIV", $"Civitatis DIAG: cotizacion {quoteId} no encontrada en cache.");
                 return null;
+            }
 
             var cotizacion = Deserializar<CotizacionRs>(jsonCotizacion);
+            if (cotizacion?.Segments == null)
+                _logger.ErrorLog(quoteId, Guid.Empty, "Reserva", "CIV", $"Civitatis DIAG: cotizacion {quoteId} sin segmentos al deserializar.");
+
             return cotizacion?.Segments?.Select(s => s.BookingRequirements ?? new List<string>()).ToList();
         }
 
-        private async Task<DetallesTransferReservarRq?> ObjetoDetallesTransferAsync(Trayecto trayecto, List<string>? requisitos, string? comentarios, Busqueda busqueda, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<DetallesTransferReservarRq?> ObjetoDetallesTransferAsync(Trayecto trayecto, List<string>? requisitos, string? comentarios, string? numeroVuelo, string? aerolinea, string? ciudadOrigenVuelo, Busqueda busqueda, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
             var detalles = new DetallesTransferReservarRq();
 
-            if (requisitos?.Contains("flight", StringComparer.OrdinalIgnoreCase) == true)
+            var requiereVuelo = requisitos?.Any(r => r.Contains("flight", StringComparison.OrdinalIgnoreCase)) == true;
+
+            if (requiereVuelo)
             {
-                // El dominio de Traslados aun no transporta datos de vuelo; el proveedor validara el requisito.
-                _logger.ErrorLog(busqueda.Referencia, busqueda.IdBusqueda, "Reserva", credencial.codigo,
-                    "Civitatis: el tramo requiere datos de vuelo y la peticion no los incluye; el proveedor podria rechazar la reserva.");
+                if (!string.IsNullOrWhiteSpace(numeroVuelo))
+                {
+                    detalles.Flight = new VueloReservarRq
+                    {
+                        FlightNumber = numeroVuelo,
+                        Airline = aerolinea ?? string.Empty,
+                        OriginCity = ciudadOrigenVuelo ?? string.Empty
+                    };
+                }
+                else
+                {
+                    // El dominio de Traslados aun no transporta datos de vuelo; el proveedor validara el requisito.
+                    _logger.ErrorLog(busqueda.Referencia, busqueda.IdBusqueda, "Reserva", credencial.codigo,
+                        "Civitatis: el tramo requiere datos de vuelo y la peticion no los incluye; el proveedor podria rechazar la reserva.");
+                }
             }
 
-            var requiereUbicacion = requisitos?.Contains("location", StringComparer.OrdinalIgnoreCase) == true;
+            var requiereUbicacion = requisitos?.Any(r => r.Contains("location", StringComparison.OrdinalIgnoreCase)) == true;
             var puntoHotel = trayecto.Destino.EsHotel ? trayecto.Destino : (trayecto.Origen.EsHotel ? trayecto.Origen : null);
 
             if (puntoHotel != null)
@@ -839,7 +894,10 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                     : comentarios;
             }
 
-            return detalles.Location != null || !string.IsNullOrWhiteSpace(detalles.Comments) ? detalles : null;
+            _logger.FinPeticionGds(busqueda.Referencia, busqueda.IdBusqueda, "Reserva", credencial.codigo, 0,
+                $"DIAG DETALLES: req={(requisitos == null ? "NULL" : string.Join(",", requisitos))} | contieneFlight={(requisitos?.Any(r => r.Contains("flight", StringComparison.OrdinalIgnoreCase)))} | vuelo={(detalles.Flight == null ? "NULL" : detalles.Flight.FlightNumber)}");
+
+            return detalles.Location != null || detalles.Flight != null || !string.IsNullOrWhiteSpace(detalles.Comments) ? detalles : null;
         }
 
         private static HolderReservarRq ObtenerTitular(ReservaDTO peticion)
@@ -885,12 +943,12 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 new List<PTCTotalResevaDTO> { new PTCTotalResevaDTO(TipoAdulto, 1, total) });
         }
 
-        private async Task<(bool Confirmado, string? BookingId, string? Motivo)> ConfirmarCarritoAsync(string cartId, ReservaDTO peticion, Busqueda busqueda, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<ConfirmacionResultado> ConfirmarCarritoAsync(string cartId, ReservaDTO peticion, Busqueda busqueda, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
             const string evento = "ConfirmarCarrito";
             var walletKey = ObtenerWalletKey(credencial);
             if (string.IsNullOrWhiteSpace(walletKey))
-                return (false, null, "Civitatis no tiene WalletKey configurada en las credenciales de la integracion.");
+                return new ConfirmacionResultado(false, null, "Civitatis no tiene WalletKey configurada en las credenciales de la integracion.", null);
 
             var rq = new ConfirmarRq { WalletKey = walletKey };
             var dataJson = JsonSerializer.Serialize(rq, OpcionesJsonReserva);
@@ -903,13 +961,13 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 var respuesta = await EjecutarPeticionAsync(peticion.IdPreReserva, busqueda.Referencia, dataJson, url, "POST", credencial, TokenCancelacion).ConfigureAwait(false);
 
                 if (respuesta == null)
-                    return (false, null, "Sin respuesta del proveedor al confirmar el carrito.");
+                    return new ConfirmacionResultado(false, null, "Sin respuesta del proveedor al confirmar el carrito.", null);
 
                 string? bodyJson = respuesta.Data == null ? null : respuesta.Data.ToString();
                 var confirmacion = ProcesarRespuestaConfirmacion(bodyJson);
 
                 if (respuesta.Status && confirmacion != null)
-                    return (true, confirmacion.BookingId, null);
+                    return new ConfirmacionResultado(true, confirmacion.BookingId, null, confirmacion);
 
                 var confirmacionEnCurso = respuesta.StatusCode == System.Net.HttpStatusCode.Conflict
                     || confirmacion?.HttpStatus == 409
@@ -923,7 +981,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                     }
                     catch (OperationCanceledException)
                     {
-                        return (false, null, "Confirmacion cancelada mientras se esperaba el reintento del carrito en curso.");
+                        return new ConfirmacionResultado(false, null, "Confirmacion cancelada mientras se esperaba el reintento del carrito en curso.", null);
                     }
 
                     continue;
@@ -937,10 +995,10 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 if (confirmacion?.ItemErrors is { Count: > 0 } itemErrors)
                     motivo += $" | itemErrors: {string.Join("; ", itemErrors.Select(i => i.Code ?? i.ItemId ?? string.Empty))}";
 
-                return (false, null, motivo);
+                return new ConfirmacionResultado(false, null, motivo, null);
             }
 
-            return (false, null, "El carrito ya tiene una confirmacion en curso: no fue posible completarla tras los reintentos.");
+            return new ConfirmacionResultado(false, null, "El carrito ya tiene una confirmacion en curso: no fue posible completarla tras los reintentos.", null);
         }
 
         private static ConfirmarRs? ProcesarRespuestaConfirmacion(string? json)
@@ -959,15 +1017,15 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
         private static string ObtenerWalletKey(IntegracionDTO credencial)
         {
             var walletKey = credencial.credencial.FirstOrDefault(c =>
-                c.nombre.Equals("WalletKey", StringComparison.CurrentCultureIgnoreCase) ||
-                c.nombre.Equals("Wallet", StringComparison.CurrentCultureIgnoreCase) ||
-                c.nombre.Equals("Cartera", StringComparison.CurrentCultureIgnoreCase))?.valor;
+                c.nombre.Equals("WalletKey", StringComparison.OrdinalIgnoreCase) ||
+                c.nombre.Equals("wallet_key", StringComparison.OrdinalIgnoreCase) ||
+                c.nombre.Equals("Wallet", StringComparison.OrdinalIgnoreCase) ||
+                c.nombre.Equals("Cartera", StringComparison.OrdinalIgnoreCase))?.valor;
 
-            if (!string.IsNullOrWhiteSpace(walletKey))
-                return walletKey;
-
-            return string.IsNullOrWhiteSpace(credencial.Clave) ? string.Empty : credencial.Clave;
+            return string.IsNullOrWhiteSpace(walletKey) ? string.Empty : walletKey;
         }
+
+        private sealed record ConfirmacionResultado(bool Confirmado, string? BookingId, string? Motivo, ConfirmarRs? Respuesta);
 
         private async Task CachearConfirmacionAsync(string cartId, ConfirmarRs confirmacion, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {

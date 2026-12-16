@@ -8,6 +8,9 @@ using Naideth.Traslados.Aplicacion.Cancelaciones.Interfaces;
 using Naideth.Traslados.Aplicacion.Ciudades.Interfaces;
 using Naideth.Traslados.Aplicacion.Componentes.Civitatis.Interfaces;
 using Naideth.Traslados.Aplicacion.Componentes.INeedTours.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Otium.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Foundtrip.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
 using Naideth.Traslados.Aplicacion.Comunes.Interfaces;
 using Naideth.Traslados.Aplicacion.ConexionesExternas.Interfaces;
 using Naideth.Traslados.Aplicacion.ConvercionMoneda.Interfaces;
@@ -25,6 +28,9 @@ using Naideth.Traslados.Infrastructura.Comunes;
 using Naideth.Traslados.Infrastructura.ConexionesExternas;
 using Naideth.Traslados.Infrastructura.ConvercionMoneda; 
 using Naideth.Traslados.Infrastructura.INeedTours;
+using Naideth.Traslados.Infrastructura.Otium;
+using Naideth.Traslados.Infrastructura.Foundtrip;
+using Naideth.Traslados.Infrastructura.Hotelbeds;
 using Naideth.Traslados.Infrastructura.Usuarios;
 using Naideth.Traslados.Infrastructura.UsuariosRoles;
 using Naideth.Traslados.Infrastructura.UsuariosTenant;
@@ -53,6 +59,9 @@ namespace Naideth.Traslados.Infrastructura
 
               servicios.AddScoped<IINeedToursRepositorio, INeedToursRepositorio>();
               servicios.AddScoped<ICivitatisRepositorio, CivitatisRepositorio>();
+              servicios.AddScoped<IOtiumRepositorio, OtiumRepositorio>();
+              servicios.AddScoped<IFoundtripRepositorio, FoundtripRepositorio>();
+              servicios.AddScoped<IHotelbedsRepositorio, HotelbedsRepositorio>();
 
                   servicios.AddScoped<IConvercionMonedaRepositorio, ConvercionMonedaRepositorio>(); 
                   servicios.AddScoped<IComunRepositorio, ComunRepositorio>();

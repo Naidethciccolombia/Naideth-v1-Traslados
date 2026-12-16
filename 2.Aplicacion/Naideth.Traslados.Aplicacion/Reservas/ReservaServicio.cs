@@ -34,6 +34,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Naideth.Traslados.Aplicacion.Componentes.INeedTours.Interfaces;
 using Naideth.Traslados.Aplicacion.Componentes.Civitatis.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Otium.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Foundtrip.Interfaces;
 
 namespace Naideth.Traslados.Aplicacion.Reservas
 {
@@ -44,6 +47,9 @@ namespace Naideth.Traslados.Aplicacion.Reservas
         //private readonly ITravelKitServicio _TravelKitServicio;
         private readonly IINeedToursServicio _INeedToursServicio;
         private readonly ICivitatisServicio _civitatisServicio;
+        private readonly IOtiumServicio _otiumServicio;
+        private readonly IFoundtripServicio _foundtripServicio;
+        private readonly IHotelbedsServicio _hotelbedsServicio;
         private readonly ICacheRedisServicio _cacheServicio;
         private readonly IAppLoggerServicio _logger;
         private readonly ICiudadServicio _ciudadServicio;
@@ -51,12 +57,15 @@ namespace Naideth.Traslados.Aplicacion.Reservas
         private static readonly SemaphoreSlim _semaphore = new SemaphoreSlim(100);
          
 
-        public ReservaServicio(ICiudadServicio ciudadServicio, IComunRepositorio comunRepositorio, IINeedToursServicio ineedToursServicio, ICivitatisServicio civitatisServicio, ICacheRedisServicio cacheServicio, IAppLoggerServicio logger
+        public ReservaServicio(ICiudadServicio ciudadServicio, IComunRepositorio comunRepositorio, IINeedToursServicio ineedToursServicio, ICivitatisServicio civitatisServicio, IOtiumServicio otiumServicio, IFoundtripServicio foundtripServicio, IHotelbedsServicio hotelbedsServicio, ICacheRedisServicio cacheServicio, IAppLoggerServicio logger
         )
         {
             //_TravelKitServicio = travelKitServicioServicio;
             _INeedToursServicio = ineedToursServicio;
             _civitatisServicio = civitatisServicio;
+            _otiumServicio = otiumServicio;
+            _foundtripServicio = foundtripServicio;
+            _hotelbedsServicio = hotelbedsServicio;
             _comunRepositorio = comunRepositorio;
             _cacheServicio = cacheServicio;
             _ciudadServicio = ciudadServicio;
@@ -115,9 +124,9 @@ namespace Naideth.Traslados.Aplicacion.Reservas
                         ? await _ciudadServicio.GetCiudadesPorIatasAsync(ubicacionIata.Codigo, TokenCancelacion).ConfigureAwait(false)
                         : string.Empty;
 
-                    var busqueda = Busqueda.Crear(Guid.NewGuid(), trayectos, pais, cachedResult.busqueda.moneda, cachedResult.busqueda.referencia, false, cachedResult.busqueda.Filtros.MarkUps);
+                    var busqueda = Busqueda.Crear(Guid.NewGuid(), trayectos, pais, cachedResult.busqueda.moneda, cachedResult.busqueda.referencia, false, cachedResult.busqueda.Filtros?.MarkUps ?? 0);
 
-                    var noFormateo = cachedResult.busqueda.Filtros.noFormateo;
+                    var noFormateo = cachedResult.busqueda.Filtros?.noFormateo ?? false;
 
                     var pasajeros = cachedResult.busqueda.pasajeros.Select(p =>
                         Pasajero.Crear(p.cantidad, p.tipo, p.edad, (p.upgrade != null ? new List<int> { p.upgrade.Value } : new List<int>()))
@@ -129,7 +138,10 @@ namespace Naideth.Traslados.Aplicacion.Reservas
                         {
                             //"TravelKit" => await _TravelKitServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
                             "INT" => await _INeedToursServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
-                            "CIV" => await _civitatisServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
+                            "CV" => await _civitatisServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
+                            "OTI" => await _otiumServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
+                            "FT" => await _foundtripServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
+                            "HBD" => await _hotelbedsServicio.ReservaAsync(peticion, busqueda, cachedResult.disponibilidad, noFormateo, ListaCredenciales, TokenCancelacion).ConfigureAwait(false),
                             _ => throw new ExepcionExternaMensaje($"No hay integrador configurado para la fuente {Source}")
                         };
 

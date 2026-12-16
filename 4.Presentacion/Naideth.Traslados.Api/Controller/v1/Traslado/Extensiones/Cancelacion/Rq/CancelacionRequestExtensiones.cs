@@ -10,7 +10,10 @@ namespace Naideth.Traslados.Api.Controllers.v1.Extensiones.Cancelaciones.Rq
         {
             return new CancelacionDTO(
                 peticion.Localizador,
-                peticion.Source
+                peticion.Source,
+                peticion.IdServicio,
+                peticion.Nombre,
+                peticion.Apellido
 
                 );
         }

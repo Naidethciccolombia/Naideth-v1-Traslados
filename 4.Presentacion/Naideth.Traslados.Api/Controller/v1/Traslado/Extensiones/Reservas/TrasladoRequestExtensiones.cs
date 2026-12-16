@@ -18,8 +18,11 @@ namespace Naideth.Traslados.Api.Controllers.v1.Extensiones.Reservas
                 peticion.Email, 
                 peticion.Telefono,
                 peticion.NombreContacto,
-                peticion.Observaciones
-                );                  
+                peticion.Observaciones,
+                peticion.NumeroVuelo,
+                peticion.Aerolinea,
+                peticion.CiudadOrigenVuelo
+                );
         }
 
         internal static List<PasajeroReservaDTO> ToPasajeroReservaDTO(this List<PasajeroReservaRequest> peticion)

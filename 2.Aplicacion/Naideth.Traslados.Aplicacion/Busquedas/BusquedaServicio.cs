@@ -11,6 +11,10 @@ using Naideth.Traslados.Aplicacion.CacheRedis.DTO;
 using Naideth.Traslados.Aplicacion.CacheRedis.Interfaces;
 using Naideth.Traslados.Aplicacion.Ciudades.Interfaces;
 using Naideth.Traslados.Aplicacion.Componentes.INeedTours.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Civitatis.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Otium.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Foundtrip.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
 using Naideth.Traslados.Aplicacion.Comunes.DTO.Rq;
 using Naideth.Traslados.Aplicacion.Comunes.Interfaces;
 using Naideth.Traslados.Aplicacion.Kernel;
@@ -37,7 +41,11 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
        //private readonly ITravelKitServicio _TravelKitServicio;
        
         private readonly IINeedToursServicio _INeedToursServicio;
-        private readonly CacheSettings _settings; 
+        private readonly ICivitatisServicio _civitatisServicio;
+        private readonly IOtiumServicio _otiumServicio;
+        private readonly IFoundtripServicio _foundtripServicio;
+        private readonly IHotelbedsServicio _hotelbedsServicio;
+        private readonly CacheSettings _settings;
         private readonly ICiudadServicio _ciudadServicio;
 
         private readonly ICacheRedisServicio _cacheServicio; 
@@ -53,6 +61,10 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             MetodosComunes comunes,
             IComunRepositorio comunRepositorio, 
             IINeedToursServicio ineedToursServicio,
+            ICivitatisServicio civitatisServicio,
+            IOtiumServicio otiumServicio,
+            IFoundtripServicio foundtripServicio,
+            IHotelbedsServicio hotelbedsServicio,
             //ITravelKitServicio TravelKitServicio,   
             ICacheRedisServicio cacheServicio,
             ICiudadServicio ciudadServicio,
@@ -68,6 +80,10 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             _logger = logger;
             _preResevaServicio = preResevaServicio; 
             _INeedToursServicio = ineedToursServicio;
+            _civitatisServicio = civitatisServicio;
+            _otiumServicio = otiumServicio;
+            _foundtripServicio = foundtripServicio;
+            _hotelbedsServicio = hotelbedsServicio;
             _settings = options.Value;
 
         }
@@ -105,7 +121,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
                     ? await _ciudadServicio.GetCiudadesPorIatasAsync(ubicacionIata.Codigo, token).ConfigureAwait(false)
                     : string.Empty;
 
-                var busqueda = Busqueda.Crear(idBusqueda, trayectos, pais, peticion.moneda, peticion.referencia, false, peticion.Filtros.MarkUps);
+                var busqueda = Busqueda.Crear(idBusqueda, trayectos, pais, peticion.moneda, peticion.referencia, false, peticion.Filtros?.MarkUps ?? 0);
                    
                   
                 var pasajeros = peticion.pasajeros.Select(p =>
@@ -238,7 +254,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
                     ? await _ciudadServicio.GetCiudadesPorIatasAsync(ubicacionIata.Codigo, token).ConfigureAwait(false)
                     : string.Empty;
 
-                var busqueda = Busqueda.Crear(idBusqueda, trayectos, pais, peticion.moneda, peticion.referencia, true, peticion.Filtros.MarkUps);
+                var busqueda = Busqueda.Crear(idBusqueda, trayectos, pais, peticion.moneda, peticion.referencia, true, peticion.Filtros?.MarkUps ?? 0);
                    
                   
                 var pasajeros = peticion.pasajeros.Select(p =>
@@ -383,50 +399,32 @@ CancellationToken token)
             var disponibilidades = new List<DisponibilidadDTO>();
             var integradoresStatus = new List<IntegradorStatusDTO>(); 
             var fechaInicio = DateTime.UtcNow;
-            var tareasPendientes = await CrearTareasIntegradoresImplAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
 
-            // Crear diccionario para mapear tarea -> nombre
-            var tareasConNombres = tareasPendientes.ToDictionary(t => t.tarea, t => t.integracion);
+            var tareas = await CrearTareasIntegradoresImplAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
 
-            // Inicializar status para cada integrador
-            foreach (var (integracion, _) in tareasPendientes)
+            foreach (var (integracion, _) in tareas)
             {
                 integradoresStatus.Add(new IntegradorStatusDTO(integracion, fechaInicio));
             }
 
-            // 🔹 Optimización: Dictionary para lookup O(1) en lugar de First() O(n)
-            var integradoresStatusDict = integradoresStatus.ToDictionary(s => s.Nombre);
+            var pendientes = new List<(string integracion, Func<Task<BusquedaResponseDTO>> fabrica)>(tareas);
 
-            // 🔹 Optimización: Lista separada de tareas para evitar Select() en cada iteración
-            var tareasActivas = tareasPendientes.Select(t => t.tarea).ToList();
-
-            while (tareasActivas.Count > 0 && !token.IsCancellationRequested)
+            foreach (var (integracion, fabrica) in tareas)
             {
-                // Obtener la primera tarea completada
-                var tareaCompletada = await Task.WhenAny(tareasActivas)
-                    .ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                    break;
 
-                // Obtener el nombre del integrador
-                var nombreIntegrador = tareasConNombres[tareaCompletada];
-                var status = integradoresStatusDict[nombreIntegrador];
+                pendientes.RemoveAll(t => t.integracion == integracion);
+
+                var status = integradoresStatus.First(s => s.Nombre == integracion);
 
                 try
                 {
-                    // Remover la tarea de la lista
-                    tareasActivas.Remove(tareaCompletada);
+                    var result = await fabrica().ConfigureAwait(false);
 
-                    // Esperar el resultado
-                    var result = await tareaCompletada.ConfigureAwait(false);
-
-                    if (result.Estado != Estado.ERROR)
+                    if (result?.Estado != Estado.ERROR)
                     {
-                        // 🔹 Optimización: Evitar null checks redundantes
-                        int cantidad = 0;
-                        if (result?.Data?.Disponibilidades != null)
-                        {
-                            var disponibilidadesResult = result.Data.Disponibilidades;
-                            cantidad = disponibilidadesResult.Count;
-                        }
+                        int cantidad = result?.Data?.Disponibilidades?.Count ?? 0;
 
                         status.MarcarCompletada(cantidad);
 
@@ -436,31 +434,28 @@ CancellationToken token)
 
                             if (_settings.IgnorarCacheBusqueda == false)
                             {
-                                break; // 🚀 sales apenas tienes una válida
+                                break;
                             }
                         }
                     }
                     else
                     {
-
                         status.MarcarError(result.Estado.ToString(), 0);
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.ErrorLog(busqueda.Referencia, busqueda.IdBusqueda, "Busqueda", nombreIntegrador, $"Error en tarea del integrador {nombreIntegrador}: {ex}");
+                    _logger.ErrorLog(busqueda.Referencia, busqueda.IdBusqueda, "Busqueda", integracion, $"Error en tarea del integrador {integracion}: {ex}");
                     status.MarcarError(ex.Message, 0);
                 }
             }
 
-            if (_settings.IgnorarCacheBusqueda == false)
+            if (_settings.IgnorarCacheBusqueda == false && pendientes.Count > 0)
             {
-                // 🔥 BACKGROUND
-                _ = ProcesarRestantesAsync(tareasPendientes, tareasConNombres, integradoresStatus, cacheKey, busqueda.IdBusqueda).ConfigureAwait(false);
-
+                _ = ProcesarRestantesAsync(pendientes, integradoresStatus, cacheKey, busqueda.IdBusqueda).ConfigureAwait(false);
             }
 
-            return (tareasActivas.Count, disponibilidades, integradoresStatus);
+            return (pendientes.Count, disponibilidades, integradoresStatus);
 
         }
 
@@ -468,7 +463,7 @@ CancellationToken token)
 
 
 
-        private async Task<List<(string integracion, Task<BusquedaResponseDTO> tarea)>> CrearTareasIntegradoresImplAsync(
+        private Task<List<(string integracion, Func<Task<BusquedaResponseDTO>> fabrica)>> CrearTareasIntegradoresImplAsync(
 Busqueda busqueda,
 List<IntegracionDTO> listaCredenciales,
 FiltroRequestDTO? filtros,
@@ -481,45 +476,35 @@ CancellationToken token)
                 return cts.Token;
             }
 
-            var listaTareas = new List<(string, Task<BusquedaResponseDTO>)>();
+            var listaTareas = new List<(string, Func<Task<BusquedaResponseDTO>>)>
+            {
+                ("INeedTours", () => _INeedToursServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
+                ("Civitatis", () => _civitatisServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
+                ("Otium", () => _otiumServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
+                ("Foundtrip", () => _foundtripServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
+                ("Hotelbeds", () => _hotelbedsServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))
+            };
 
-            //listaTareas.Add(("TravelKit", _TravelKitServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())));
-            listaTareas.Add(("INeedTours", _INeedToursServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())));
-
-
-            return listaTareas;
+            return Task.FromResult(listaTareas);
 
         }
 
 
         private async Task ProcesarRestantesAsync(
-          List<(string integracion, Task<BusquedaResponseDTO> tarea)> tareasPendientes,
-           Dictionary<Task<BusquedaResponseDTO>, string> tareasConNombres,
+          List<(string integracion, Func<Task<BusquedaResponseDTO>> fabrica)> tareasPendientes,
            List<IntegradorStatusDTO> integradoresStatus,
            string cacheKey,
            Guid idBusqueda)
         {
             try
             {
-                var tareas = tareasPendientes.ToList();
-
-                while (tareasPendientes.Count > 0)
+                foreach (var (nombreIntegrador, fabrica) in tareasPendientes)
                 {
-                    // Obtener la primera tarea completada
-                    var tareaCompletada = await Task.WhenAny(tareasPendientes.Select(t => t.tarea))
-                        .ConfigureAwait(false);
-
-                    // Obtener el nombre del integrador
-                    var nombreIntegrador = tareasConNombres[tareaCompletada];
                     var status = integradoresStatus.First(s => s.Nombre == nombreIntegrador);
 
                     try
                     {
-                        // Remover la tarea de la lista
-                        tareasPendientes.RemoveAll(t => t.tarea == tareaCompletada);
-
-                        // Esperar el resultado
-                        var result = await tareaCompletada.ConfigureAwait(false);
+                        var result = await fabrica().ConfigureAwait(false);
 
                         int cantidad = result?.Data?.Disponibilidades?.Count ?? 0;
 
@@ -753,7 +738,7 @@ CancellationToken token)
 
             var totalItems = disponibilidades.Count;
 
-            disponibilidades = AplicarOrdenamiento(disponibilidades, peticion.Filtros.Ordenamiento);
+            disponibilidades = AplicarOrdenamiento(disponibilidades, peticion.Filtros?.Ordenamiento);
 
             disponibilidades = AplicarFiltros(disponibilidades, peticion, token);
 

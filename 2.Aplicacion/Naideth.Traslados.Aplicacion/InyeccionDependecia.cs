@@ -28,6 +28,14 @@ using Naideth.Traslados.Infrastructura.HostedServicio;
 using Naideth.Central.Dominio.Servicios;
 using Naideth.Traslados.Aplicacion.Componentes.INeedTours.Interfaces;
 using Naideth.Traslados.Aplicacion.Componentes.INeedTours;
+using Naideth.Traslados.Aplicacion.Componentes.Civitatis.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Civitatis;
+using Naideth.Traslados.Aplicacion.Componentes.Otium.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Otium;
+using Naideth.Traslados.Aplicacion.Componentes.Foundtrip.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Foundtrip;
+using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
+using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds;
 namespace Naideth.Traslados.Aplicacion
 {
     public static class InyeccionDependecia
@@ -53,6 +61,10 @@ namespace Naideth.Traslados.Aplicacion
             servicios.AddScoped<ICancelacionServicio, CancelacionServicio>();
             servicios.AddScoped<IEmisionServicio, EmisionServicio>();
             servicios.AddScoped<IINeedToursServicio, INeedToursServicio>();
+            servicios.AddScoped<ICivitatisServicio, CivitatisServicio>();
+            servicios.AddScoped<IOtiumServicio, OtiumServicio>();
+            servicios.AddScoped<IFoundtripServicio, FoundtripServicio>();
+            servicios.AddScoped<IHotelbedsServicio, HotelbedsServicio>();
 
             // ✅ INTEGRADORES (Scoped)
             //      servicios.AddScoped<ICopaServicio, CopaServicio>();

@@ -22,6 +22,8 @@ namespace Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs
 
         public string? HoraInicio { get; set; }
 
+        public string? HoraDisponibilidad { get; set; }
+
         public string? EsperaMaxima { get; set; }
 
         public int? CantidadPasajeros { get; set; }
@@ -29,6 +31,8 @@ namespace Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs
         public int? MaletasMaximas { get; set; }
 
         public List<PoliticaCancelacionDTO>? PoliticasCancelacion { get; set; }
+
+        public List<DatosExtraDTO>? Extras { get; set; }
 
         public string? ConceptoReserva { get; set; }
     }

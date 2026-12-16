@@ -22,6 +22,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 using Naideth.Central.Dominio.Hoteles;
@@ -922,6 +923,86 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             return rq.SerializarXml();
         }
 
+        private static List<TpaDTO> ConstruirAuxiliaresConPreguntas(List<TpaDTO>? auxiliares, List<PreguntaCommit> preguntas)
+        {
+            var lista = auxiliares == null ? new List<TpaDTO>() : new List<TpaDTO>(auxiliares);
+
+            if (preguntas.Count > 0)
+                lista.Add(new TpaDTO("PreguntasCommit", JsonSerializer.Serialize(preguntas)));
+
+            return lista;
+        }
+
+        private static List<PreguntaCommit> ExtraerPreguntasObligatorias(XElement result)
+        {
+            var preguntas = new List<PreguntaCommit>();
+            var nodoQuestions = result.Descendants().FirstOrDefault(e => e.Name.LocalName == "Questions");
+            if (nodoQuestions == null)
+                return preguntas;
+
+            foreach (var pregunta in nodoQuestions.Elements().Where(e => e.Name.LocalName == "Question"))
+            {
+                if (!string.Equals(pregunta.Attribute("Mandatory")?.Value, "true", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var code = pregunta.Attribute("Code")?.Value ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(code))
+                    continue;
+
+                int.TryParse(pregunta.Element("RPH")?.Value ?? "0", out var rph);
+                var nombre = pregunta.Element("Name")?.Value ?? string.Empty;
+
+                preguntas.Add(new PreguntaCommit(code, rph, nombre));
+            }
+
+            return preguntas;
+        }
+
+        private static List<PreguntaCommit> ObtenerPreguntasCommit(DisponibilidadDTO disponibilidad)
+        {
+            var json = disponibilidad?.Auxiliares?
+                .FirstOrDefault(a => a.Code == "PreguntasCommit")?.Valor?.ToString();
+
+            if (string.IsNullOrWhiteSpace(json))
+                return new List<PreguntaCommit>();
+
+            try
+            {
+                return JsonSerializer.Deserialize<List<PreguntaCommit>>(json) ?? new List<PreguntaCommit>();
+            }
+            catch
+            {
+                return new List<PreguntaCommit>();
+            }
+        }
+
+        private static List<CommitAnswer>? ConstruirRespuestasCommit(List<PreguntaCommit> preguntas, ReservaDTO peticion)
+        {
+            if (preguntas.Count == 0)
+                return null;
+
+            var respuestas = new List<CommitAnswer>();
+
+            foreach (var pregunta in preguntas)
+            {
+                var valor = string.Empty;
+
+                if (pregunta.Name.Contains("DNI", StringComparison.OrdinalIgnoreCase) ||
+                    pregunta.Name.Contains("documento", StringComparison.OrdinalIgnoreCase))
+                {
+                    valor = string.Join(", ", (peticion.Pasajeros ?? new List<PasajeroReservaDTO>())
+                        .Where(p => !string.IsNullOrWhiteSpace(p.Documento))
+                        .Select(p => p.Documento));
+                }
+
+                respuestas.Add(new CommitAnswer { Code = pregunta.Code, RPH = pregunta.RPH, Value = valor });
+            }
+
+            return respuestas;
+        }
+
+        private sealed record PreguntaCommit(string Code, int RPH, string Name);
+
         private CommitRq ObjetoPeticionReserva(ReservaDTO peticion, Busqueda busqueda, IntegracionDTO credencial, DisponibilidadDTO disponibilidad, TarifaDTO tarifa)
         {
             var idioma = ObtenerIdioma(credencial);
@@ -978,6 +1059,10 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
 
             if (!string.IsNullOrWhiteSpace(peticion.NumeroVuelo))
                 concepto.Transfer = new CommitTransfer { TransportData = peticion.NumeroVuelo };
+
+            var preguntas = ObtenerPreguntasCommit(disponibilidad);
+            if (preguntas.Count > 0)
+                concepto.Answers = ConstruirRespuestasCommit(preguntas, peticion);
 
             objRequest.Concepts.Add(concepto);
 
@@ -1225,6 +1310,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             }
 
             var penalidades = ExtraerPenalidadesReserva(result);
+            var preguntasCommit = ExtraerPreguntasObligatorias(result);
 
             var duracion = Valor(concepto, "Duration");
             var datosTarifaOriginal = tarifaSeleccionada.DatosTarifa ?? new DatosTarifaDTO();
@@ -1264,7 +1350,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 Source = disponibilidadSeleccionada.Source,
                 SourceName = disponibilidadSeleccionada.SourceName,
                 Id = disponibilidadSeleccionada.Id,
-                Auxiliares = disponibilidadSeleccionada.Auxiliares,
+                Auxiliares = ConstruirAuxiliaresConPreguntas(disponibilidadSeleccionada.Auxiliares, preguntasCommit),
                 Plan = disponibilidadSeleccionada.Plan,
                 Duracion = disponibilidadSeleccionada.Duracion,
                 Tipo = disponibilidadSeleccionada.Tipo,

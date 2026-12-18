@@ -366,11 +366,20 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             var nombres = tNombre.Result;
        
 
+            var tiposTraslado = disponibilidades
+                .Select(d => d.Tipo)
+                .Where(t => !string.IsNullOrEmpty(t))
+                .Distinct()
+                .OrderBy(t => t == "PRIVADO" ? 0 : t == "COMPARTIDO" ? 1 : 2)
+                .Select(codigo => new FiltroGeneralResponseDTO(codigo, codigo == "PRIVADO" ? "Privado" : codigo == "COMPARTIDO" ? "Compartido" : codigo, 0))
+                .ToList();
+
             resultado.Filtros = new FiltroResponseDTO(
                precios,
                fuentes,
                nombres,
-               listaordenamiento
+               listaordenamiento,
+               tiposTraslado
                 );
 
             resultado.EsParcial = esParcial;
@@ -657,6 +666,7 @@ CancellationToken token)
             FiltroPrecioResponseDTO precio = null;
             List<FiltroGeneralResponseDTO> ordenamientos = null;
             List<FiltroGeneralResponseDTO> nombres = null;
+            List<FiltroGeneralResponseDTO> tiposTraslado = null;
 
             var filtros = peticion.Filtros; 
 
@@ -684,12 +694,20 @@ CancellationToken token)
             }
 
 
+            if (filtros?.TiposTraslado?.Any() == true)
+            {
+                tiposTraslado = filtroResponse.tiposTraslado.Select(t => new FiltroGeneralResponseDTO(t.codigo, t.nombre, (filtros.TiposTraslado.Any(req => t.codigo == req) ? 1 : 0))).ToList();
+
+            }
+
+
             // 3️⃣ Retornar resultados filtrados
             return new FiltroResponseDTO( 
                 (precio == null ? filtroResponse.precios : precio), 
                 (fuentes == null ? filtroResponse.fuentes : fuentes),
                 (nombres == null ? filtroResponse.nombres : nombres),
-                (ordenamientos == null ? filtroResponse.ordenamientos : ordenamientos)
+                (ordenamientos == null ? filtroResponse.ordenamientos : ordenamientos),
+                (tiposTraslado == null ? filtroResponse.tiposTraslado : tiposTraslado)
                 );
         }
 
@@ -724,6 +742,13 @@ CancellationToken token)
                 query = query.Where(r =>
                     filtros.Nombre.Contains(r.Plan));
             }
+
+            // 🔹 TIPO TRASLADO
+            if (filtros?.TiposTraslado?.Any() == true)
+            {
+                query = query.Where(r => filtros.TiposTraslado.Contains(r.Tipo));
+            }
+
             return query.ToList();
         }
 

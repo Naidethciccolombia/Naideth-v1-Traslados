@@ -24,5 +24,8 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonPropertyName("noFormateo")]
         public bool? NoFormateo { get; set; }
 
+        [JsonPropertyName("tiposTraslado")]
+        public List<string>? TiposTraslado { get; set; }
+
     }
 }

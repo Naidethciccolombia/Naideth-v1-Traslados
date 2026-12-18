@@ -69,6 +69,8 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
         private const string AtributoResResponseType = "ResResponseType";
         private const string AtributoAmount = "Amount";
         private const string AtributoEchoToken = "EchoToken";
+        private const string CodigoProductoTipoPrivado = "5";
+        private const string CodigoProductoTipoCompartido = "7";
 
         public INeedToursRepositorio(IApplicationDbContext context, IConexionesExternasRepositorio conexionesExternasRepositorio, IAppLoggerServicio logger)
         {
@@ -95,6 +97,67 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                     _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "INeedTours requiere al menos un trayecto para la busqueda.");
                     return new ResponseDTO(Estado.ERROR, null);
                 }
+
+                // ============================================================================
+                // TODO BÚSQUEDA EN PARALELO PRIVADO + COMPARTIDO
+                // Se verificó (dic/2026) que el SEARCH genérico solo devuelve privados
+                // (ProductTypeCode=5); el tipo 7 "Traslados compartidos" existe en el
+                // catálogo pero sin disponibilidad publicada. Cuando el proveedor los
+                // publique, descomentar este bloque y eliminar el flujo secuencial de
+                // un solo SEARCH que está justo debajo. Patrón de referencia:
+                // Parallel.ForEachAsync + ConcurrentBag de Omnebees/IOLX (hoteles).
+                // ============================================================================
+                /*
+                var escenarios = new (string? Codigo, string Nombre)[]
+                {
+                    (null, "General"),
+                    (CodigoProductoTipoCompartido, "Compartidos")
+                };
+
+                var tareas = escenarios.Select(async escenario =>
+                {
+                    try
+                    {
+                        var rqEscenario = await ObjetoPeticionBusqueda(peticion, credencial, TokenCancelacion).ConfigureAwait(false);
+                        rqEscenario.Body.DestServicesAvailV2.ObjRequest.ProductTypeCode = escenario.Codigo;
+
+                        var (xmlRespuestaEscenario, _) = await EnviarSoapAsync(
+                            idBusqueda, peticion.Referencia, evento, $"Peticion INeedTours SEARCH {escenario.Nombre}",
+                            rqEscenario.SerializarXml(), credencial, TokenCancelacion).ConfigureAwait(false);
+
+                        if (xmlRespuestaEscenario == null)
+                            return (ResponseDTO?)null;
+
+                        return new ResponseDTO(Estado.OK, ProcesarRespuestaBusqueda(xmlRespuestaEscenario, peticion, credencial));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return (ResponseDTO?)null;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"INeedTours SEARCH {escenario.Nombre}: {ex.Message}");
+                        return (ResponseDTO?)null;
+                    }
+                });
+
+                var resultados = await Task.WhenAll(tareas).ConfigureAwait(false);
+                stopwatchTotal.Stop();
+
+                var todas = resultados
+                    .Where(r => r?.Estado == Estado.OK)
+                    .SelectMany(r => r?.Data?.Disponibilidades ?? new List<DisponibilidadDTO>())
+                    .GroupBy(d => d.Tarifas?.FirstOrDefault()?.Id ?? d.Id)
+                    .Select(g => g.First())
+                    .ToList();
+
+                if (todas.Count == 0)
+                    return new ResponseDTO(Estado.ERROR, null);
+
+                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, todas.Count);
+
+                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todas));
+                */
 
                 var rq = await ObjetoPeticionBusqueda(peticion, credencial, TokenCancelacion);
                 var dataXml = rq.SerializarXml();
@@ -567,6 +630,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             string Dias,
             string CodigoProducto,
             string ProductCode,
+            string? ProductTypeCode,
             string Imagen,
             string MonedaDesde,
             decimal? ImporteDesde);
@@ -582,6 +646,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 Valor(producto, "ProductDays") ?? "1",
                 Valor(producto, "ProductBookingCode") ?? string.Empty,
                 Valor(producto, "ProductCode") ?? string.Empty,
+                Valor(producto, "ProductTypeCode"),
                 ExtraerImagenProducto(producto),
                 precioDesde?.Attribute(AtributoCurrencyCode)?.Value ?? MonedaPorDefecto,
                 DecimalElemento(precioDesde, "Price"));
@@ -701,7 +766,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 },
                 Plan = nombreConcepto ?? string.Empty,
                 Duracion = producto.Dias,
-                Tipo = CategoriaTraslado,
+                Tipo = InferirTipoTraslado(producto.ProductTypeCode, producto.Nombre, producto.Categoria, nombreConcepto),
                 FechaInicio = peticion.Inicio,
                 FechaSalida = peticion.Fin,
                 HoraInicio = horaRecogida,
@@ -737,6 +802,28 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                     }
                 }
             };
+        }
+
+        private static string InferirTipoTraslado(string? codigoTipoProducto, string? nombreProducto, string categoriaProducto, string? nombreConcepto)
+        {
+            switch (codigoTipoProducto)
+            {
+                case CodigoProductoTipoPrivado:
+                    return "PRIVADO";
+                case CodigoProductoTipoCompartido:
+                    return "COMPARTIDO";
+            }
+
+            var textos = new[] { nombreProducto, categoriaProducto, nombreConcepto };
+
+            if (textos.Any(t => t?.Contains("privad", StringComparison.OrdinalIgnoreCase) == true))
+                return "PRIVADO";
+
+            var marcadoresCompartido = new[] { "regular", "compartid", "shared" };
+            if (textos.Any(t => t != null && marcadoresCompartido.Any(m => t.Contains(m, StringComparison.OrdinalIgnoreCase))))
+                return "COMPARTIDO";
+
+            return string.Empty;
         }
 
         private static string ExtraerImagenProducto(XElement producto)

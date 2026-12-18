@@ -577,7 +577,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 Auxiliares = auxiliares,
                 Plan = nombre,
                 Duracion = string.Empty,
-                Tipo = CategoriaTraslado,
+                Tipo = servicio.TransferType?.ToUpperInvariant() switch { "PRIVATE" => "PRIVADO", "SHARED" => "COMPARTIDO", _ => string.Empty },
                 FechaInicio = peticion.Inicio,
                 FechaSalida = peticion.Fin,
                 HoraInicio = horaInicio,

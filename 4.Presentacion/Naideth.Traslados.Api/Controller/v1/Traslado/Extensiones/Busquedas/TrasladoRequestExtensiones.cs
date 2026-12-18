@@ -99,7 +99,7 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
             if (fil == null)
             {
                 return new FiltroRequestDTO(
-                    null, null, 0, null, null, false);
+                    null, null, 0, null, null, false, null);
             }
 
             var culture = CultureInfo.InvariantCulture;// new CultureInfo("es-CO");
@@ -120,6 +120,13 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
              .Where(s => !string.IsNullOrWhiteSpace(s))
              .ToList();
 
+            var tiposTraslado = fil.TiposTraslado?
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim().ToUpperInvariant())
+                .Where(s => s == "PRIVADO" || s == "COMPARTIDO")
+                .Distinct()
+                .ToList();
+
 
             return new FiltroRequestDTO(
                 precio,
@@ -127,7 +134,8 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                 fil.MarkUps??0,
                 fil.Ordenamiento,
                 nombres,
-                fil.NoFormateo ?? false
+                fil.NoFormateo ?? false,
+                tiposTraslado
             );
 
         }

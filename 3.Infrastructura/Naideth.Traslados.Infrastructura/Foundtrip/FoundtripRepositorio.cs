@@ -497,7 +497,9 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
                 return null;
 
             var opciones = (respuesta.Regulares ?? new List<OpcionTrasladoRs>())
-                .Concat(respuesta.Privados ?? new List<OpcionTrasladoRs>())
+                .Select(o => (Opcion: o, TipoTraslado: "COMPARTIDO"))
+                .Concat((respuesta.Privados ?? new List<OpcionTrasladoRs>())
+                    .Select(o => (Opcion: o, TipoTraslado: "PRIVADO")))
                 .ToList();
 
             var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
@@ -505,7 +507,7 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
             var tipoItemEsperado = peticion.AgregarRegreso ? 0 : ObtenerTipoItemEsperado(trayectoIda.Origen, trayectoIda.Destino);
 
             if (tipoItemEsperado.HasValue)
-                opciones = opciones.Where(o => o.TipoItem == tipoItemEsperado.Value).ToList();
+                opciones = opciones.Where(o => o.Opcion.TipoItem == tipoItemEsperado.Value).ToList();
 
             if (opciones.Count == 0)
             {
@@ -515,7 +517,7 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
 
             var usuarioId = ExtraerUsuarioId(respuesta);
 
-            return opciones.Select(o => MapearOpcion(o, peticion, credencial, usuarioId)).ToList();
+            return opciones.Select(o => MapearOpcion(o.Opcion, peticion, credencial, usuarioId, o.TipoTraslado)).ToList();
         }
 
         private static string ExtraerUsuarioId(BusquedaRs respuesta)
@@ -560,7 +562,7 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
             return null; // Aeropuerto -> aeropuerto: sin filtro
         }
 
-        private DisponibilidadDTO MapearOpcion(OpcionTrasladoRs opcion, Busqueda peticion, IntegracionDTO credencial, string usuarioId)
+        private DisponibilidadDTO MapearOpcion(OpcionTrasladoRs opcion, Busqueda peticion, IntegracionDTO credencial, string usuarioId, string tipoTraslado)
         {
             var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
             var trayectoIda = trayectosOrdenados.First();
@@ -616,7 +618,7 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
                 Auxiliares = auxiliares,
                 Plan = nombre,
                 Duracion = string.Empty,
-                Tipo = CategoriaTraslado,
+                Tipo = tipoTraslado,
                 FechaInicio = peticion.Inicio,
                 FechaSalida = peticion.Fin,
                 HoraInicio = horaInicio,

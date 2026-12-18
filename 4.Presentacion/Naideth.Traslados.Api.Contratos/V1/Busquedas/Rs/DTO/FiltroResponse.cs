@@ -15,7 +15,11 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonPropertyName("nombres")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public required List<FiltroGeneralResponse> Nombres { get; set; }
-         
+
+
+        [JsonPropertyName("tiposTraslado")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public required List<FiltroGeneralResponse> TiposTraslado { get; set; }
 
         [JsonPropertyName("ordenamientos")]
 

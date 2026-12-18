@@ -57,7 +57,8 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                 Precios = peticion.precios?.ToPrecioResponseDTO() ?? new FiltroPrecioResponse(),
                 Fuentes = peticion.fuentes?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
                 Ordenamientos = peticion.ordenamientos?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
-                Nombres = peticion.nombres?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>()
+                Nombres = peticion.nombres?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
+                TiposTraslado = peticion.tiposTraslado?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>()
             };
 
 

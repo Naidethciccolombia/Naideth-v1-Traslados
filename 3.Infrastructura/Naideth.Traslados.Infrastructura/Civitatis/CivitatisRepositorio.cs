@@ -44,7 +44,6 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
         private const string TipoUbicacionCoordenadas = "COORDINATES";
         private const string TipoServicioIda = "ONE_WAY";
         private const string TipoServicioIdaVuelta = "ROUND_TRIP";
-        private const string CategoriaTraslado = "Traslado";
         private const string TipoAdulto = "ADT";
         private const string RutaCotizar = "/transfers/quotes";
         private const string RutaAutenticacion = "/auth";
@@ -531,7 +530,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 Auxiliares = auxiliares,
                 Plan = nombreConcepto,
                 Duracion = string.Empty,
-                Tipo = CategoriaTraslado,
+                Tipo = segmento.Service?.Type?.ToUpperInvariant() switch { "PRIVATE" => "PRIVADO", "SHARED" => "COMPARTIDO", _ => string.Empty },
                 FechaInicio = peticion.Inicio,
                 FechaSalida = peticion.Fin,
                 HoraInicio = horaInicio,

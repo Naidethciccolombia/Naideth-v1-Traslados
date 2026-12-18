@@ -60,6 +60,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
         private const string PrefijoCacheReserva = "TRASLADO:CIV:Reserva:";
         private const int TimeOutSegundos = 60;
         private const int LongitudMaximaComentarios = 500;
+        private const string RutaBaseImagenesVehiculo = "https://f.civitatis.com/imagenes/traslados/700x327/";
 
         private static readonly TimeSpan TtlCachePorDefecto = TimeSpan.FromMinutes(30);
         private static readonly TimeSpan TtlCacheReserva = TimeSpan.FromDays(90);
@@ -481,7 +482,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             var horaInicio = FormatearHora(segmento.PickupAt, trayectoIda.ObtenerHora());
             var horaSalida = FormatearHora(segmentos.Last().PickupAt, trayectoVuelta.ObtenerHora());
 
-            var imagen = segmento.Vehicle?.Images?.FirstOrDefault() ?? string.Empty;
+            var imagen = ObtenerImagenVehiculo(segmento.Vehicle?.Images);
             var nombreConcepto = NombreConcepto(segmento);
             var beneficios = ExtraerBeneficios(segmento);
             var idCotizacion = cotizacion.Id ?? Guid.NewGuid().ToString();
@@ -539,6 +540,17 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 Precio = new PrecioDTO(total, new List<PTCTotalDTO> { new PTCTotalDTO(TipoAdulto, pasajeros, total) }),
                 Tarifas = new List<TarifaDTO> { tarifa }
             };
+        }
+
+        private static string ObtenerImagenVehiculo(List<string>? imagenes)
+        {
+            var imagen = imagenes?.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(imagen))
+                return string.Empty;
+
+            return imagen.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? imagen
+                : $"{RutaBaseImagenesVehiculo}{imagen}";
         }
 
         private static string FormatearHora(string? valor, TimeSpan respaldo)

@@ -386,9 +386,12 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
                 Apellido = ObtenerCredencial(credencial, "Apellido"),
                 Email = ObtenerCredencial(credencial, "Email"),
                 FechaDesde = trayectoIda.Fecha.ToString("yyyy-MM-dd"),
-                FechaHasta = trayectoVuelta.Fecha.ToString("yyyy-MM-dd"),
+                FechaHasta = trayectosOrdenados.Count > 1
+                    ? trayectoVuelta.Fecha.ToString("yyyy-MM-dd")
+                    : trayectoIda.Fecha.AddDays(1).ToString("yyyy-MM-dd"),
                 Origen = origen,
                 Destino = destino,
+                HotelesMax = 5,
                 Adulto = ContarPasajeros(peticion, TipoAdulto),
                 Nino = ContarPasajeros(peticion, TipoNino),
                 Infante = ContarPasajeros(peticion, TipoInfante)
@@ -689,7 +692,9 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
                 {
                     UsuarioId = ObtenerAuxiliar(disponibilidadSeleccionada, "UsuarioId"),
                     FechaDesde = trayectoIda.Fecha.ToString("yyyy-MM-dd"),
-                    FechaHasta = trayectoVuelta.Fecha.ToString("yyyy-MM-dd"),
+                    FechaHasta = trayectosOrdenados.Count > 1
+                        ? trayectoVuelta.Fecha.ToString("yyyy-MM-dd")
+                        : trayectoIda.Fecha.AddDays(1).ToString("yyyy-MM-dd"),
                     Origen = idOrigen?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                     Destino = idDestino?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                     Adulto = ContarPasajeros(peticion, TipoAdulto),
@@ -811,7 +816,9 @@ namespace Naideth.Traslados.Infrastructura.Foundtrip
                 {
                     UsuarioId = ObtenerAuxiliar(disponibilidadSeleccionada, "UsuarioId"),
                     FechaDesde = trayectoIda.Fecha.ToString("yyyy-MM-dd"),
-                    FechaHasta = trayectoVuelta.Fecha.ToString("yyyy-MM-dd"),
+                    FechaHasta = trayectosOrdenados.Count > 1
+                        ? trayectoVuelta.Fecha.ToString("yyyy-MM-dd")
+                        : trayectoIda.Fecha.AddDays(1).ToString("yyyy-MM-dd"),
                     Adulto = ContarPasajeros(busqueda, TipoAdulto),
                     Nino = ContarPasajeros(busqueda, TipoNino),
                     Infante = ContarPasajeros(busqueda, TipoInfante)

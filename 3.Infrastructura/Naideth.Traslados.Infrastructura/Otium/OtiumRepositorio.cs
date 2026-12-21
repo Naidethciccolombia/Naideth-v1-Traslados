@@ -279,7 +279,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
                 return new CancelacionResponseDTO(Estado.ERROR, peticion.Source, peticion.Localizador, "Localizador no disponible");
             }
 
-            var tokenAgencia = ObtenerCredencial(credencial, "TokenAgencia");
+            var tokenAgencia = credencial.Clave;
             if (string.IsNullOrWhiteSpace(tokenAgencia))
             {
                 _logger.ErrorLog(peticion.Localizador, Guid.Empty, evento, credencial.codigo, "Otium: no se encontro la credencial TokenAgencia.");
@@ -366,7 +366,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
             var trayectoIda = trayectosOrdenados.First();
             var trayectoVuelta = trayectosOrdenados.Last();
 
-            var tokenAgencia = ObtenerCredencial(credencial, "TokenAgencia");
+            var tokenAgencia = credencial.Clave;
             if (string.IsNullOrWhiteSpace(tokenAgencia))
             {
                 _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo, "Otium: no se encontro la credencial TokenAgencia.");
@@ -659,7 +659,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
             var trayectoIda = trayectosOrdenados.First();
             var trayectoVuelta = trayectosOrdenados.Last();
 
-            var tokenAgencia = ObtenerCredencial(credencial, "TokenAgencia");
+            var tokenAgencia = credencial.Clave;
             if (string.IsNullOrWhiteSpace(tokenAgencia))
             {
                 _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "PreReserva", credencial.codigo, "Otium: no se encontro la credencial TokenAgencia.");
@@ -753,7 +753,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
             var trayectoIda = trayectosOrdenados.First();
             var trayectoVuelta = trayectosOrdenados.Last();
 
-            var tokenAgencia = ObtenerCredencial(credencial, "TokenAgencia");
+            var tokenAgencia = credencial.Clave;
             if (string.IsNullOrWhiteSpace(tokenAgencia))
             {
                 _logger.ErrorLog(busqueda.Referencia, busqueda.IdBusqueda, "Reserva", credencial.codigo, "Otium: no se encontro la credencial TokenAgencia.");

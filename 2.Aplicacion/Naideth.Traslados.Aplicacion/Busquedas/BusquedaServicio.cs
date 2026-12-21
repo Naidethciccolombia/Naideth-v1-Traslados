@@ -1,4 +1,5 @@
 ﻿using Azure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -50,6 +51,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
 
         private readonly ICacheRedisServicio _cacheServicio; 
         private readonly IAppLoggerServicio _logger;
+        private readonly IServiceScopeFactory _scopeFactory;
 
         private static readonly SemaphoreSlim _semaphore= new SemaphoreSlim(100);
 
@@ -69,7 +71,8 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             ICacheRedisServicio cacheServicio,
             ICiudadServicio ciudadServicio,
             IAppLoggerServicio logger,  
-            IOptions<CacheSettings> options
+            IOptions<CacheSettings> options,
+            IServiceScopeFactory scopeFactory
         )
         {
             //_TravelKitServicio = TravelKitServicio;  
@@ -84,6 +87,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             _otiumServicio = otiumServicio;
             _foundtripServicio = foundtripServicio;
             _hotelbedsServicio = hotelbedsServicio;
+            _scopeFactory = scopeFactory;
             _settings = options.Value;
 
         }
@@ -461,7 +465,8 @@ CancellationToken token)
 
             if (_settings.IgnorarCacheBusqueda == false && pendientes.Count > 0)
             {
-                _ = ProcesarRestantesAsync(pendientes, integradoresStatus, cacheKey, busqueda.IdBusqueda).ConfigureAwait(false);
+                var nombresPendientes = pendientes.Select(t => t.integracion).ToList();
+                _ = ProcesarRestantesAsync(nombresPendientes, integradoresStatus, cacheKey, busqueda, listaCredenciales, filtros).ConfigureAwait(false);
             }
 
             return (pendientes.Count, disponibilidades, integradoresStatus);
@@ -500,20 +505,24 @@ CancellationToken token)
 
 
         private async Task ProcesarRestantesAsync(
-          List<(string integracion, Func<Task<BusquedaResponseDTO>> fabrica)> tareasPendientes,
-           List<IntegradorStatusDTO> integradoresStatus,
-           string cacheKey,
-           Guid idBusqueda)
+            List<string> integradoresPendientes,
+            List<IntegradorStatusDTO> integradoresStatus,
+            string cacheKey,
+            Busqueda busqueda,
+            List<IntegracionDTO> listaCredenciales,
+            FiltroRequestDTO? filtros)
         {
             try
             {
-                foreach (var (nombreIntegrador, fabrica) in tareasPendientes)
+                using var scope = _scopeFactory.CreateScope();
+
+                foreach (var nombreIntegrador in integradoresPendientes)
                 {
                     var status = integradoresStatus.First(s => s.Nombre == nombreIntegrador);
 
                     try
                     {
-                        var result = await fabrica().ConfigureAwait(false);
+                        var result = await EjecutarIntegradorAsync(scope.ServiceProvider, nombreIntegrador, busqueda, listaCredenciales, filtros).ConfigureAwait(false);
 
                         int cantidad = result?.Data?.Disponibilidades?.Count ?? 0;
 
@@ -521,30 +530,52 @@ CancellationToken token)
 
                         if (cantidad > 0)
                         {
-
                             await _cacheServicio.AppendAsync(
                                 cacheKey,
                                 result.Data.Disponibilidades,
                                 TimeSpan.FromMinutes(30)
                             );
-
                         }
 
                         await _cacheServicio.UpdateIntegradoresStatusAsync(cacheKey, integradoresStatus, TimeSpan.FromMinutes(30));
-
                     }
                     catch (Exception ex)
                     {
                         status.MarcarError(ex.Message, 0);
                         await _cacheServicio.UpdateIntegradoresStatusAsync(cacheKey, integradoresStatus, TimeSpan.FromMinutes(30));
-
                     }
                 }
-
             }
             finally
             {
                 await _cacheServicio.UpdateEstadoAsync(cacheKey, false, TimeSpan.FromMinutes(30));
+            }
+        }
+
+        private static async Task<BusquedaResponseDTO> EjecutarIntegradorAsync(
+            IServiceProvider servicios,
+            string nombreIntegrador,
+            Busqueda busqueda,
+            List<IntegracionDTO> listaCredenciales,
+            FiltroRequestDTO? filtros)
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1500));
+            var token = cts.Token;
+
+            switch (nombreIntegrador)
+            {
+                case "INeedTours":
+                    return await servicios.GetRequiredService<IINeedToursServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
+                case "Civitatis":
+                    return await servicios.GetRequiredService<ICivitatisServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
+                case "Otium":
+                    return await servicios.GetRequiredService<IOtiumServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
+                case "Foundtrip":
+                    return await servicios.GetRequiredService<IFoundtripServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
+                case "Hotelbeds":
+                    return await servicios.GetRequiredService<IHotelbedsServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
+                default:
+                    return new BusquedaResponseDTO(Estado.ERROR, null);
             }
         }
 

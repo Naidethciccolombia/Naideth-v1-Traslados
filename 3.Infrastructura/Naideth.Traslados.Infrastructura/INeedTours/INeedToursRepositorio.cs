@@ -517,6 +517,27 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             if (ubicacion.EsIATA)
                 return new LocationInfo { Type = TipoUbicacionAeropuerto, IATA = ubicacion.Codigo };
 
+            // Camino rápido: usa datos pre-resueltos antes del bloque paralelo (evita acceso a BD en búsqueda).
+            if (ubicacion.EsHotel && !string.IsNullOrWhiteSpace(ubicacion.Nombre))
+            {
+                var (latitudPre, longitudPre) = ParsearCoordenadas(ubicacion.Coordenadas ?? string.Empty);
+
+                if (!string.IsNullOrWhiteSpace(latitudPre) && !string.IsNullOrWhiteSpace(longitudPre))
+                {
+                    return new LocationInfo
+                    {
+                        Type = TipoUbicacionHotel,
+                        Name = ubicacion.Nombre,
+                        Address = ubicacion.Direccion ?? string.Empty,
+                        Coordinates = new Coordinates
+                        {
+                            Latitude = latitudPre,
+                            Longitude = longitudPre
+                        }
+                    };
+                }
+            }
+
             if (!Guid.TryParse(ubicacion.Codigo, out var idHotel))
                 return null;
 

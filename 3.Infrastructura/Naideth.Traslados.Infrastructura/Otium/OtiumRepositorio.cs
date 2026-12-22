@@ -403,6 +403,13 @@ namespace Naideth.Traslados.Infrastructura.Otium
             if (ubicacion.EsIATA)
                 return ubicacion.Codigo;
 
+            // Camino rápido: usa datos pre-resueltos antes del bloque paralelo (evita acceso a BD en búsqueda).
+            if (ubicacion.EsHotel && !string.IsNullOrWhiteSpace(ubicacion.Coordenadas)
+                && ParsearCoordenadas(ubicacion.Coordenadas, out var latitudPre, out var longitudPre))
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"{latitudPre},{longitudPre}");
+            }
+
             if (!Guid.TryParse(ubicacion.Codigo, out var idHotel))
             {
                 _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo, $"Otium: el codigo de hotel {ubicacion.Codigo} no es valido.");

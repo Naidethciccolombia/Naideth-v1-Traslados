@@ -41,12 +41,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
         private readonly IComunRepositorio _comunRepositorio; 
 
        //private readonly ITravelKitServicio _TravelKitServicio;
-       
-        private readonly IINeedToursServicio _INeedToursServicio;
-        private readonly ICivitatisServicio _civitatisServicio;
-        private readonly IOtiumServicio _otiumServicio;
-        private readonly IFoundtripServicio _foundtripServicio;
-        private readonly IHotelbedsServicio _hotelbedsServicio;
+
         private readonly CacheSettings _settings;
         private readonly ICiudadServicio _ciudadServicio;
 
@@ -63,11 +58,6 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             IPreReservaServicio preResevaServicio,
             MetodosComunes comunes,
             IComunRepositorio comunRepositorio, 
-            IINeedToursServicio ineedToursServicio,
-            ICivitatisServicio civitatisServicio,
-            IOtiumServicio otiumServicio,
-            IFoundtripServicio foundtripServicio,
-            IHotelbedsServicio hotelbedsServicio,
             //ITravelKitServicio TravelKitServicio,   
             ICacheRedisServicio cacheServicio,
             ICiudadServicio ciudadServicio,
@@ -83,11 +73,6 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
             _ciudadServicio = ciudadServicio;
             _logger = logger;
             _preResevaServicio = preResevaServicio; 
-            _INeedToursServicio = ineedToursServicio;
-            _civitatisServicio = civitatisServicio;
-            _otiumServicio = otiumServicio;
-            _foundtripServicio = foundtripServicio;
-            _hotelbedsServicio = hotelbedsServicio;
             _scopeFactory = scopeFactory;
             _settings = options.Value;
 
@@ -529,93 +514,27 @@ CancellationToken token)
                 return cts.Token;
             }
 
+            Func<Task<BusquedaResponseDTO>> Fabrica<T>(Func<T, Task<BusquedaResponseDTO>> operacion) =>
+                () => EjecutarEnScopeAsync(operacion);
+
             var listaTareas = new List<(string, Func<Task<BusquedaResponseDTO>>)>
             {
-                ("INeedTours", () => _INeedToursServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
-                ("Civitatis", () => _civitatisServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
-                ("Otium", () => _otiumServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
-                ("Foundtrip", () => _foundtripServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())),
-                ("Hotelbeds", () => _hotelbedsServicio.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))
+                ("INeedTours", Fabrica<IINeedToursServicio>(s => s.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))),
+                ("Civitatis", Fabrica<ICivitatisServicio>(s => s.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))),
+                ("Otium", Fabrica<IOtiumServicio>(s => s.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))),
+                ("Foundtrip", Fabrica<IFoundtripServicio>(s => s.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador()))),
+                ("Hotelbeds", Fabrica<IHotelbedsServicio>(s => s.BusquedaAsync(busqueda, listaCredenciales, filtros, CrearTokenIntegrador())))
             };
 
             return Task.FromResult(listaTareas);
 
         }
 
-
-        private async Task ProcesarRestantesAsync(
-            List<string> integradoresPendientes,
-            List<IntegradorStatusDTO> integradoresStatus,
-            string cacheKey,
-            Busqueda busqueda,
-            List<IntegracionDTO> listaCredenciales,
-            FiltroRequestDTO? filtros)
+        private async Task<BusquedaResponseDTO> EjecutarEnScopeAsync<T>(Func<T, Task<BusquedaResponseDTO>> operacion)
         {
-            try
-            {
-                using var scope = _scopeFactory.CreateScope();
-
-                foreach (var nombreIntegrador in integradoresPendientes)
-                {
-                    var status = integradoresStatus.First(s => s.Nombre == nombreIntegrador);
-
-                    try
-                    {
-                        var result = await EjecutarIntegradorAsync(scope.ServiceProvider, nombreIntegrador, busqueda, listaCredenciales, filtros).ConfigureAwait(false);
-
-                        int cantidad = result?.Data?.Disponibilidades?.Count ?? 0;
-
-                        status.MarcarCompletada(cantidad);
-
-                        if (cantidad > 0)
-                        {
-                            await _cacheServicio.AppendAsync(
-                                cacheKey,
-                                result.Data.Disponibilidades,
-                                TimeSpan.FromMinutes(30)
-                            );
-                        }
-
-                        await _cacheServicio.UpdateIntegradoresStatusAsync(cacheKey, integradoresStatus, TimeSpan.FromMinutes(30));
-                    }
-                    catch (Exception ex)
-                    {
-                        status.MarcarError(ex.Message, 0);
-                        await _cacheServicio.UpdateIntegradoresStatusAsync(cacheKey, integradoresStatus, TimeSpan.FromMinutes(30));
-                    }
-                }
-            }
-            finally
-            {
-                await _cacheServicio.UpdateEstadoAsync(cacheKey, false, TimeSpan.FromMinutes(30));
-            }
-        }
-
-        private static async Task<BusquedaResponseDTO> EjecutarIntegradorAsync(
-            IServiceProvider servicios,
-            string nombreIntegrador,
-            Busqueda busqueda,
-            List<IntegracionDTO> listaCredenciales,
-            FiltroRequestDTO? filtros)
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1500));
-            var token = cts.Token;
-
-            switch (nombreIntegrador)
-            {
-                case "INeedTours":
-                    return await servicios.GetRequiredService<IINeedToursServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
-                case "Civitatis":
-                    return await servicios.GetRequiredService<ICivitatisServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
-                case "Otium":
-                    return await servicios.GetRequiredService<IOtiumServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
-                case "Foundtrip":
-                    return await servicios.GetRequiredService<IFoundtripServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
-                case "Hotelbeds":
-                    return await servicios.GetRequiredService<IHotelbedsServicio>().BusquedaAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
-                default:
-                    return new BusquedaResponseDTO(Estado.ERROR, null);
-            }
+            using var scope = _scopeFactory.CreateScope();
+            var servicio = scope.ServiceProvider.GetRequiredService<T>();
+            return await operacion(servicio).ConfigureAwait(false);
         }
 
 

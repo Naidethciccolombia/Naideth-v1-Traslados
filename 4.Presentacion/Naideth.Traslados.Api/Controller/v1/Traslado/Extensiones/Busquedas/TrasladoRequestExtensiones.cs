@@ -127,6 +127,24 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                 .Distinct()
                 .ToList();
 
+            var categorias = fil.Categorias?
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim().ToUpperInvariant())
+                .Distinct()
+                .ToList();
+
+            var ocupantes = fil.Ocupantes?
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct()
+                .ToList();
+
+            var maleteros = fil.Maleteros?
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct()
+                .ToList();
+
 
             return new FiltroRequestDTO(
                 precio,
@@ -135,7 +153,10 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                 fil.Ordenamiento,
                 nombres,
                 fil.NoFormateo ?? false,
-                tiposTraslado
+                tiposTraslado,
+                categorias,
+                ocupantes,
+                maleteros
             );
 
         }

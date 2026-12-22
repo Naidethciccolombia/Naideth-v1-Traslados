@@ -501,8 +501,9 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 CantidadInfantes = 0,
                 DatosTarifa = new DatosTarifaDTO
                 {
-                    TipoVehiculo = segmento.Vehicle?.Category,
+                    TipoVehiculo = segmento.Vehicle?.Models?.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)) ?? segmento.Vehicle?.Category,
                     ModeloVehiculo = segmento.Vehicle?.Models?.FirstOrDefault(),
+                    CategoriaVehiculo = segmento.Vehicle?.Category,
                     ImagenVehiculo = imagen,
                     CantidadPasajeros = segmento.Vehicle?.PaxCapacity,
                     MaletasMaximas = segmento.Vehicle?.BaggageCapacity?.LargeBags,

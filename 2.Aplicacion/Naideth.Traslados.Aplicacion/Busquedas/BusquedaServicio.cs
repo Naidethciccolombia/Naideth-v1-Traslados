@@ -19,6 +19,7 @@ using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
 using Naideth.Traslados.Aplicacion.Comunes.DTO.Rq;
 using Naideth.Traslados.Aplicacion.Comunes.Interfaces;
 using Naideth.Traslados.Aplicacion.Kernel;
+using Naideth.Traslados.Aplicacion.Busquedas.Kernel;
 using Naideth.Traslados.Aplicacion.PreReserva;
 using Naideth.Traslados.Aplicacion.PreReservas.DTO.Rs;
 using Naideth.Traslados.Aplicacion.PreReservas.Interfaces;
@@ -378,12 +379,47 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
                 .Select(codigo => new FiltroGeneralResponseDTO(codigo, codigo == "PRIVADO" ? "Privado" : codigo == "COMPARTIDO" ? "Compartido" : codigo, 0))
                 .ToList();
 
+            var datosTarifa = disponibilidades
+                .SelectMany(d => d.Tarifas.Select(t => t.DatosTarifa))
+                .Where(dt => dt != null)
+                .Select(dt => dt!)
+                .ToList();
+
+            var categorias = datosTarifa
+                .Select(dt => CategoriaVehiculoHelper.Normalizar(dt.CategoriaVehiculo, dt.TipoVehiculo, dt.ModeloVehiculo))
+                .Where(c => c.Codigo.Length > 0)
+                .GroupBy(c => c.Codigo, StringComparer.Ordinal)
+                .Select(g => g.First())
+                .OrderBy(c => CategoriaVehiculoHelper.Orden(c.Codigo))
+                .ThenBy(c => c.Nombre, StringComparer.OrdinalIgnoreCase)
+                .Select(c => new FiltroGeneralResponseDTO(c.Codigo, c.Nombre, 0))
+                .ToList();
+
+            var ocupantes = datosTarifa
+                .Where(dt => dt.CantidadPasajeros is > 0)
+                .Select(dt => dt.CantidadPasajeros!.Value)
+                .Distinct()
+                .OrderBy(n => n)
+                .Select(n => new FiltroGeneralResponseDTO(n.ToString(CultureInfo.InvariantCulture), n == 1 ? "1 ocupante" : $"{n} ocupantes", 0))
+                .ToList();
+
+            var maleteros = datosTarifa
+                .Where(dt => dt.MaletasMaximas is > 0)
+                .Select(dt => dt.MaletasMaximas!.Value)
+                .Distinct()
+                .OrderBy(n => n)
+                .Select(n => new FiltroGeneralResponseDTO(n.ToString(CultureInfo.InvariantCulture), n == 1 ? "1 maleta de 23 kg" : $"{n} maletas de 23 kg", 0))
+                .ToList();
+
             resultado.Filtros = new FiltroResponseDTO(
                precios,
                fuentes,
                nombres,
                listaordenamiento,
-               tiposTraslado
+               tiposTraslado,
+               categorias,
+               ocupantes,
+               maleteros
                 );
 
             resultado.EsParcial = esParcial;
@@ -698,6 +734,9 @@ CancellationToken token)
             List<FiltroGeneralResponseDTO> ordenamientos = null;
             List<FiltroGeneralResponseDTO> nombres = null;
             List<FiltroGeneralResponseDTO> tiposTraslado = null;
+            List<FiltroGeneralResponseDTO> categorias = null;
+            List<FiltroGeneralResponseDTO> ocupantes = null;
+            List<FiltroGeneralResponseDTO> maleteros = null;
 
             var filtros = peticion.Filtros; 
 
@@ -731,6 +770,27 @@ CancellationToken token)
 
             }
 
+            if (filtros?.Categorias?.Any() == true)
+            {
+                var seleccionadas = filtros.Categorias.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                categorias = filtroResponse.categorias.Select(c => new FiltroGeneralResponseDTO(c.codigo, c.nombre, (seleccionadas.Contains(c.codigo) ? 1 : 0))).ToList();
+
+            }
+
+            if (filtros?.Ocupantes?.Any() == true)
+            {
+                var seleccionados = filtros.Ocupantes.ToHashSet(StringComparer.Ordinal);
+                ocupantes = filtroResponse.ocupantes.Select(o => new FiltroGeneralResponseDTO(o.codigo, o.nombre, (seleccionados.Contains(o.codigo) ? 1 : 0))).ToList();
+
+            }
+
+            if (filtros?.Maleteros?.Any() == true)
+            {
+                var seleccionados = filtros.Maleteros.ToHashSet(StringComparer.Ordinal);
+                maleteros = filtroResponse.maleteros.Select(m => new FiltroGeneralResponseDTO(m.codigo, m.nombre, (seleccionados.Contains(m.codigo) ? 1 : 0))).ToList();
+
+            }
+
 
             // 3️⃣ Retornar resultados filtrados
             return new FiltroResponseDTO( 
@@ -738,7 +798,10 @@ CancellationToken token)
                 (fuentes == null ? filtroResponse.fuentes : fuentes),
                 (nombres == null ? filtroResponse.nombres : nombres),
                 (ordenamientos == null ? filtroResponse.ordenamientos : ordenamientos),
-                (tiposTraslado == null ? filtroResponse.tiposTraslado : tiposTraslado)
+                (tiposTraslado == null ? filtroResponse.tiposTraslado : tiposTraslado),
+                (categorias == null ? filtroResponse.categorias : categorias),
+                (ocupantes == null ? filtroResponse.ocupantes : ocupantes),
+                (maleteros == null ? filtroResponse.maleteros : maleteros)
                 );
         }
 
@@ -778,6 +841,33 @@ CancellationToken token)
             if (filtros?.TiposTraslado?.Any() == true)
             {
                 query = query.Where(r => filtros.TiposTraslado.Contains(r.Tipo));
+            }
+
+            // 🔹 CATEGORIA VEHICULO
+            if (filtros?.Categorias?.Any() == true)
+            {
+                var codigos = filtros.Categorias.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                query = query.Where(r => r.Tarifas.Any(t =>
+                    t.DatosTarifa != null &&
+                    codigos.Contains(CategoriaVehiculoHelper.Normalizar(t.DatosTarifa.CategoriaVehiculo, t.DatosTarifa.TipoVehiculo, t.DatosTarifa.ModeloVehiculo).Codigo)));
+            }
+
+            // 🔹 OCUPANTES
+            if (filtros?.Ocupantes?.Any() == true)
+            {
+                var ocupantesFiltro = filtros.Ocupantes.ToHashSet(StringComparer.Ordinal);
+                query = query.Where(r => r.Tarifas.Any(t =>
+                    t.DatosTarifa is { CantidadPasajeros: { } pasajeros } &&
+                    ocupantesFiltro.Contains(pasajeros.ToString(CultureInfo.InvariantCulture))));
+            }
+
+            // 🔹 MALETEROS
+            if (filtros?.Maleteros?.Any() == true)
+            {
+                var maleterosFiltro = filtros.Maleteros.ToHashSet(StringComparer.Ordinal);
+                query = query.Where(r => r.Tarifas.Any(t =>
+                    t.DatosTarifa is { MaletasMaximas: { } maletas } &&
+                    maleterosFiltro.Contains(maletas.ToString(CultureInfo.InvariantCulture))));
             }
 
             return query.ToList();

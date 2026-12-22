@@ -1,4 +1,6 @@
-﻿using Naideth.Traslados.Aplicacion.AppLoggers.Interfaces;
+﻿using Microsoft.EntityFrameworkCore;
+using Naideth.Central.Dominio.Hoteles;
+using Naideth.Traslados.Aplicacion.AppLoggers.Interfaces;
 using Naideth.Traslados.Aplicacion.Busquedas.DTO.Rq;
 using Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs;
 using Naideth.Traslados.Aplicacion.Componentes.Hotelbeds.Interfaces;
@@ -84,7 +86,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                var apiKey = ObtenerCredencial(credencial, "ApiKey");
+                var apiKey = credencial.Clave;
                 var secret = ObtenerCredencial(credencial, "Secret");
 
                 if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(secret))
@@ -93,7 +95,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                var url = ConstruirUrlBusqueda(peticion, credencial);
+                var url = await ConstruirUrlBusquedaAsync(peticion, credencial, TokenCancelacion).ConfigureAwait(false);
                 if (url == null)
                     return new ResponseDTO(Estado.ERROR, null);
 
@@ -443,14 +445,14 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 .FirstOrDefault(a => a.Code.Equals(codigo, StringComparison.OrdinalIgnoreCase))?.Valor?.ToString() ?? string.Empty;
         }
 
-        private string? ConstruirUrlBusqueda(Busqueda peticion, IntegracionDTO credencial)
+        private async Task<string?> ConstruirUrlBusquedaAsync(Busqueda peticion, IntegracionDTO credencial, CancellationToken tokenCancelacion)
         {
             var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
             var trayectoIda = trayectosOrdenados.First();
             var trayectoVuelta = trayectosOrdenados.Last();
 
-            var origen = ObtenerUbicacion(trayectoIda.Origen, peticion, credencial, "origen");
-            var destino = ObtenerUbicacion(trayectoIda.Destino, peticion, credencial, "destino");
+            var origen = await ObtenerUbicacionAsync(trayectoIda.Origen, peticion, credencial, "origen", tokenCancelacion).ConfigureAwait(false);
+            var destino = await ObtenerUbicacionAsync(trayectoIda.Destino, peticion, credencial, "destino", tokenCancelacion).ConfigureAwait(false);
 
             if (origen == null || destino == null)
                 return null;
@@ -460,7 +462,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
             var nino = ContarPasajeros(peticion, TipoNino);
             var infante = ContarPasajeros(peticion, TipoInfante);
 
-            var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaBase}/{ObtenerIdioma(credencial)}/from/{origen.Value.Tipo}/{Uri.EscapeDataString(origen.Value.Codigo)}/to/{destino.Value.Tipo}/{Uri.EscapeDataString(destino.Value.Codigo)}/{outbound}";
+            var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaBase}/{ObtenerIdioma(credencial)}/from/{origen.Value.Tipo}/{FormatearCodigoUbicacion(origen.Value)}/to/{destino.Value.Tipo}/{FormatearCodigoUbicacion(destino.Value)}/{outbound}";
 
             if (trayectosOrdenados.Count > 1)
                 url += $"/{trayectoVuelta.FechaHora.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)}";
@@ -470,19 +472,83 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
             return url;
         }
 
-        private (string Tipo, string Codigo)? ObtenerUbicacion(Ubicacion ubicacion, Busqueda peticion, IntegracionDTO credencial, string rol)
+        private static string FormatearCodigoUbicacion((string Tipo, string Codigo) ubicacion)
+        {
+            // GPS va como "lat,lon" sin escapar: la coma es valida en el path del API de Hotelbeds.
+            if (ubicacion.Tipo == "GPS")
+                return ubicacion.Codigo;
+
+            return Uri.EscapeDataString(ubicacion.Codigo);
+        }
+
+        private async Task<(string Tipo, string Codigo)?> ObtenerUbicacionAsync(Ubicacion ubicacion, Busqueda peticion, IntegracionDTO credencial, string rol, CancellationToken tokenCancelacion)
         {
             if (ubicacion.EsIATA)
                 return ("IATA", ubicacion.Codigo);
 
-            // Mapeo ATLAS (por si acaso, sin habilitar): si algun dia se integran hoteles habria que
-            // resolver el codigo ATLAS del hotel antes de construir la URL. PORT y STATION no se usan.
-            // if (ubicacion.EsHotel)
-            //     return ("ATLAS", ResolverCodigoAtlas(ubicacion.Codigo, peticion, credencial));
+            if (ubicacion.EsHotel)
+            {
+                if (!Guid.TryParse(ubicacion.Codigo, out var idHotel))
+                {
+                    _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo, $"Hotelbeds: el codigo de hotel {ubicacion.Codigo} no es valido.");
+                    return null;
+                }
+
+                var hotel = await _context.Hoteles.AsNoTracking()
+                    .FirstOrDefaultAsync(h => h.IdHotel == idHotel, tokenCancelacion).ConfigureAwait(false);
+
+                if (hotel == null)
+                {
+                    _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo, $"Hotelbeds: no se encontro el hotel {ubicacion.Codigo}.");
+                    return null;
+                }
+
+                if (!ParsearCoordenadas(hotel.Coordenadas, out var latitud, out var longitud))
+                {
+                    _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo, $"Hotelbeds: el hotel {hotel.Nombre} no tiene coordenadas validas.");
+                    return null;
+                }
+
+                return ("GPS", string.Create(CultureInfo.InvariantCulture, $"{latitud},{longitud}"));
+            }
 
             _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo,
-                $"Hotelbeds: el {rol} {ubicacion.Codigo} no es IATA y solo se soportan ubicaciones IATA.");
+                $"Hotelbeds: el {rol} {ubicacion.Codigo} no es IATA/HOTEL y no se soporta para construir la URL.");
             return null;
+        }
+
+        private static bool ParsearCoordenadas(string coordenadas, out double latitud, out double longitud)
+        {
+            latitud = 0;
+            longitud = 0;
+
+            if (string.IsNullOrWhiteSpace(coordenadas))
+                return false;
+
+            string? latitudCruda = null;
+            string? longitudCruda = null;
+
+            foreach (var token in coordenadas.Split(','))
+            {
+                var limpio = token.Trim();
+
+                if (string.IsNullOrWhiteSpace(limpio))
+                    continue;
+
+                // Formato con prefijos: "lat:XX.XXX, lon:YY.YYY"
+                if (limpio.StartsWith("lat:", StringComparison.OrdinalIgnoreCase))
+                    latitudCruda = limpio[4..].Trim();
+                else if (limpio.StartsWith("lon:", StringComparison.OrdinalIgnoreCase))
+                    longitudCruda = limpio[4..].Trim();
+                // Formato simple: "latitud, longitud" (primer valor = lat, segundo = lon)
+                else if (latitudCruda == null)
+                    latitudCruda = limpio;
+                else if (longitudCruda == null)
+                    longitudCruda = limpio;
+            }
+
+            return double.TryParse(latitudCruda, NumberStyles.Float, CultureInfo.InvariantCulture, out latitud)
+                && double.TryParse(longitudCruda, NumberStyles.Float, CultureInfo.InvariantCulture, out longitud);
         }
 
         private List<DisponibilidadDTO>? ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, IntegracionDTO credencial)
@@ -684,7 +750,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
 
         private static Dictionary<string, string> CrearHeaders(IntegracionDTO credencial)
         {
-            var apiKey = ObtenerCredencial(credencial, "ApiKey");
+            var apiKey = credencial.Clave;
             var secret = ObtenerCredencial(credencial, "Secret");
 
             return new Dictionary<string, string>

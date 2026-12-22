@@ -98,11 +98,11 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
         {
             var stopwatch = Stopwatch.StartNew();
             Guid idBusqueda = Guid.NewGuid();
-             
-           
+            var semaforoAdquirido = false;
+
             try
             {
-                using var timeoutBusqueda = new CancellationTokenSource(TimeSpan.FromSeconds(135));
+                using var timeoutBusqueda = new CancellationTokenSource(TimeSpan.FromSeconds(150));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutBusqueda.Token);
 
                 var token = linkedCts.Token;
@@ -171,6 +171,7 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
                 }
 
                 await _semaphore.WaitAsync(cancellationToken);
+                semaforoAdquirido = true;
 
                 var ListaCredenciales = await _comunRepositorio
                     .CredencialesAsync(token)
@@ -178,10 +179,10 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
 
                 if (ListaCredenciales == null)
                     throw new CredencialesNoDisponibles();
-                
+
 
                 respuesta.IdBusqueda = busqueda.IdBusqueda;
-                 
+
                 //Integraciones
                 var tareas = await ProcesarTareasIntegradoresImplAsync(busqueda, ListaCredenciales, peticion.Filtros,  cacheKey, token).ConfigureAwait(false);
 
@@ -222,20 +223,22 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
 
 
                 return respuesta; 
-                
+
             }
             finally
             {
-                _semaphore.Release();
+                if (semaforoAdquirido)
+                    _semaphore.Release();
             }
         }
         public async Task<TrasladoPreReservaRsDTO> TrasladoIncluidaAsync(BusquedaDTO peticion, CancellationToken cancellationToken)
         {
             var stopwatch = Stopwatch.StartNew();
             Guid idBusqueda = Guid.NewGuid();
+            var semaforoAdquirido = false;
             try
             {  
-                using var timeoutBusqueda = new CancellationTokenSource(TimeSpan.FromSeconds(135));
+                using var timeoutBusqueda = new CancellationTokenSource(TimeSpan.FromSeconds(150));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutBusqueda.Token);
 
                 var token = linkedCts.Token;
@@ -290,10 +293,11 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
 
                       //  return respuesta;
                     }
- 
+
                 }
 
                 await _semaphore.WaitAsync(cancellationToken);
+                semaforoAdquirido = true;
 
                 var ListaCredenciales = await _comunRepositorio
                     .CredencialesAsync(token)
@@ -337,11 +341,12 @@ namespace Naideth.Traslados.Aplicacion.Busquedas
                 return await _preResevaServicio.PreReservaAsync(new PreReservas.DTO.Rq.PreReservaDTO(respuesta.IdBusqueda, Guid.Parse(respuesta.Disponibilidad.Id), peticion.moneda), cancellationToken).ConfigureAwait(false);
 
                 //return respuesta; 
-                
+
             }
             finally
             {
-                _semaphore.Release();
+                if (semaforoAdquirido)
+                    _semaphore.Release();
             }
         }
 
@@ -451,25 +456,34 @@ CancellationToken token)
 
             var tareas = await CrearTareasIntegradoresImplAsync(busqueda, listaCredenciales, filtros, token).ConfigureAwait(false);
 
-            foreach (var (integracion, _) in tareas)
-            {
-                integradoresStatus.Add(new IntegradorStatusDTO(integracion, fechaInicio));
-            }
-
-            var pendientes = new List<(string integracion, Func<Task<BusquedaResponseDTO>> fabrica)>(tareas);
-
+            var tareasEnEjecucion = new Dictionary<Task<BusquedaResponseDTO>, string>();
             foreach (var (integracion, fabrica) in tareas)
             {
-                if (token.IsCancellationRequested)
-                    break;
+                integradoresStatus.Add(new IntegradorStatusDTO(integracion, fechaInicio));
+                tareasEnEjecucion[fabrica()] = integracion;
+            }
 
-                pendientes.RemoveAll(t => t.integracion == integracion);
+            while (tareasEnEjecucion.Count > 0)
+            {
+                Task<BusquedaResponseDTO> completada;
+
+                try
+                {
+                    completada = await Task.WhenAny(tareasEnEjecucion.Keys).WaitAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                var integracion = tareasEnEjecucion[completada];
+                tareasEnEjecucion.Remove(completada);
 
                 var status = integradoresStatus.First(s => s.Nombre == integracion);
 
                 try
                 {
-                    var result = await fabrica().ConfigureAwait(false);
+                    var result = await completada.ConfigureAwait(false);
 
                     if (result?.Estado != Estado.ERROR)
                     {
@@ -480,11 +494,6 @@ CancellationToken token)
                         if (cantidad > 0)
                         {
                             disponibilidades.AddRange(result.Data.Disponibilidades);
-
-                            if (_settings.IgnorarCacheBusqueda == false)
-                            {
-                                break;
-                            }
                         }
                     }
                     else
@@ -499,13 +508,7 @@ CancellationToken token)
                 }
             }
 
-            if (_settings.IgnorarCacheBusqueda == false && pendientes.Count > 0)
-            {
-                var nombresPendientes = pendientes.Select(t => t.integracion).ToList();
-                _ = ProcesarRestantesAsync(nombresPendientes, integradoresStatus, cacheKey, busqueda, listaCredenciales, filtros).ConfigureAwait(false);
-            }
-
-            return (pendientes.Count, disponibilidades, integradoresStatus);
+            return (tareasEnEjecucion.Count, disponibilidades, integradoresStatus);
 
         }
 
@@ -522,7 +525,7 @@ CancellationToken token)
             CancellationToken CrearTokenIntegrador()
             {
                 var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                cts.CancelAfter(TimeSpan.FromSeconds(1500));
+                cts.CancelAfter(TimeSpan.FromSeconds(140));
                 return cts.Token;
             }
 

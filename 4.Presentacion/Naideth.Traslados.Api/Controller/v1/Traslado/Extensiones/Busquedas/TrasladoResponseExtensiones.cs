@@ -58,7 +58,10 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                 Fuentes = peticion.fuentes?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
                 Ordenamientos = peticion.ordenamientos?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
                 Nombres = peticion.nombres?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
-                TiposTraslado = peticion.tiposTraslado?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>()
+                TiposTraslado = peticion.tiposTraslado?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
+                Categorias = peticion.categorias?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
+                Ocupantes = peticion.ocupantes?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>(),
+                Maleteros = peticion.maleteros?.ToGeneralResponseDTO() ?? new List<FiltroGeneralResponse>()
             };
 
 

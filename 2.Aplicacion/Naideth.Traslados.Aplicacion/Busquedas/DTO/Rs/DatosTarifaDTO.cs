@@ -14,6 +14,8 @@ namespace Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs
 
         public string? ModeloVehiculo { get; set; }
 
+        public string? CategoriaVehiculo { get; set; }
+
         public string? ImagenVehiculo { get; set; }
 
         public bool? Flexible { get; set; }

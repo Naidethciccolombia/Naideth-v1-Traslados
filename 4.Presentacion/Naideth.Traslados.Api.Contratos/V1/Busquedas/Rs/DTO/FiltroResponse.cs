@@ -21,6 +21,18 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public required List<FiltroGeneralResponse> TiposTraslado { get; set; }
 
+        [JsonPropertyName("categorias")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public required List<FiltroGeneralResponse> Categorias { get; set; }
+
+        [JsonPropertyName("ocupantes")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public required List<FiltroGeneralResponse> Ocupantes { get; set; }
+
+        [JsonPropertyName("maleteros")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public required List<FiltroGeneralResponse> Maleteros { get; set; }
+
         [JsonPropertyName("ordenamientos")]
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

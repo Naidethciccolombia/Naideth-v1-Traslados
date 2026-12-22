@@ -27,5 +27,14 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonPropertyName("tiposTraslado")]
         public List<string>? TiposTraslado { get; set; }
 
+        [JsonPropertyName("categorias")]
+        public List<string>? Categorias { get; set; }
+
+        [JsonPropertyName("ocupantes")]
+        public List<string>? Ocupantes { get; set; }
+
+        [JsonPropertyName("maleteros")]
+        public List<string>? Maleteros { get; set; }
+
     }
 }

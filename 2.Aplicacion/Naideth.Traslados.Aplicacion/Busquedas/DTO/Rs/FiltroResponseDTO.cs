@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs
 {
-    public sealed record FiltroResponseDTO(FiltroPrecioResponseDTO precios,  List<FiltroGeneralResponseDTO> fuentes,  List<FiltroGeneralResponseDTO> nombres,  List<FiltroGeneralResponseDTO> ordenamientos, List<FiltroGeneralResponseDTO> tiposTraslado);
+    public sealed record FiltroResponseDTO(FiltroPrecioResponseDTO precios,  List<FiltroGeneralResponseDTO> fuentes,  List<FiltroGeneralResponseDTO> nombres,  List<FiltroGeneralResponseDTO> ordenamientos, List<FiltroGeneralResponseDTO> tiposTraslado, List<FiltroGeneralResponseDTO> categorias, List<FiltroGeneralResponseDTO> ocupantes, List<FiltroGeneralResponseDTO> maleteros);
 
      
 }

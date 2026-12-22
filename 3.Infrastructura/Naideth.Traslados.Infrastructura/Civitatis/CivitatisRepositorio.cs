@@ -230,6 +230,19 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             if (ubicacion.EsIATA)
                 return new UbicacionCotizarRq { Type = TipoUbicacionIATA, Value = ubicacion.Codigo };
 
+            // Camino rápido: usa datos pre-resueltos antes del bloque paralelo (evita acceso a BD en búsqueda).
+            if (ubicacion.EsHotel && !string.IsNullOrWhiteSpace(ubicacion.Coordenadas)
+                && ParsearCoordenadas(ubicacion.Coordenadas, out var latitudPre, out var longitudPre))
+            {
+                return new UbicacionCotizarRq
+                {
+                    Type = TipoUbicacionCoordenadas,
+                    Latitude = latitudPre,
+                    Longitude = longitudPre,
+                    AddressText = string.IsNullOrWhiteSpace(ubicacion.Nombre) ? ubicacion.Direccion : ubicacion.Nombre
+                };
+            }
+
             if (!Guid.TryParse(ubicacion.Codigo, out var idHotel))
                 return null;
 

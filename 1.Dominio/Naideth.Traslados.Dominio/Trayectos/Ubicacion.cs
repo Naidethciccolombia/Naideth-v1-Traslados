@@ -9,11 +9,17 @@ namespace Naideth.Traslados.Dominio.Trayectos
 
         public string Codigo { get; private set; }
         public string Tipo { get; private set; }
+        public string? Coordenadas { get; private set; }
+        public string? Nombre { get; private set; }
+        public string? Direccion { get; private set; }
 
         private Ubicacion(string codigo, string tipo)
         {
             Codigo = codigo;
             Tipo = tipo;
+            Coordenadas = null;
+            Nombre = null;
+            Direccion = null;
         }
 
         public static Ubicacion Crear(string codigo, string tipo)
@@ -30,5 +36,15 @@ namespace Naideth.Traslados.Dominio.Trayectos
         public bool EsHotel => Tipo == TipoHotel;
 
         public bool EsIATA => Tipo == TipoIATA;
+
+        public void CompletarHotel(string? nombre, string? direccion, string? coordenadas)
+        {
+            if (!EsHotel)
+                return;
+
+            Nombre = nombre;
+            Direccion = direccion;
+            Coordenadas = coordenadas;
+        }
     }
 }

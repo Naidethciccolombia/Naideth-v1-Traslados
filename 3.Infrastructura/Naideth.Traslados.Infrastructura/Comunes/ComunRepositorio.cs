@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Naideth.Traslados.Aplicacion.CacheRedis.Interfaces;
+using Naideth.Traslados.Aplicacion.Comunes.DTO;
 using Naideth.Traslados.Aplicacion.Comunes.DTO.Rq;
 using Naideth.Traslados.Aplicacion.Comunes.Interfaces;
 using Naideth.Traslados.Aplicacion.Comunes.Interfaces;
@@ -112,7 +113,20 @@ namespace Naideth.Traslados.Infrastructura.Comunes
                     t.Valor,
                     t.Fecha)
             ).ToListAsync(tokenCancelacion).ConfigureAwait(false);
-             
+
+        }
+
+        public async Task<HotelUbicacionDTO?> ObtenerHotelAsync(Guid idHotel, CancellationToken TokenCancelacion)
+        {
+            var hotel = await _context.Hoteles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(h => h.IdHotel == idHotel, TokenCancelacion)
+                .ConfigureAwait(false);
+
+            if (hotel == null)
+                return null;
+
+            return new HotelUbicacionDTO(hotel.Nombre, hotel.Direccion, hotel.Coordenadas);
         }
 
 

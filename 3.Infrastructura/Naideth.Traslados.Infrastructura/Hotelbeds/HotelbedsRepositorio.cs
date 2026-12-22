@@ -191,7 +191,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 if (string.IsNullOrEmpty(localizador))
                 {
                     _logger.ErrorLog(busqueda.Referencia, idPreReserva, evento, credencial.codigo, errorReserva ?? "No fue posible determinar la referencia de la reserva de Hotelbeds.");
-                    return new ReservaResponseDTO(Estado.ERROR, string.Empty, null);
+                    return new ReservaResponseDTO(Estado.ERROR, string.Empty, null); 
                 }
 
                 stopwatchTotal.Stop();
@@ -615,6 +615,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                     CodigoProducto = serviceId,
                     CodigoAuxiliar = rateKey,
                     TipoVehiculo = vehicleName,
+                    CategoriaVehiculo = servicio.Category?.Name,
                     ImagenVehiculo = servicio.Content?.Images?.FirstOrDefault()?.Url,
                     DuracionViaje = ExtraerDetalleValor(servicio, "TRFTIME"),
                     EsperaMaxima = FormatearEsperaMaxima(servicio.Content?.SupplierTransferTimeInfo),

@@ -768,8 +768,8 @@ CancellationToken token)
             if (filtros?.Precio != null)
             {
                 query = query.Where(r =>
-                    r.Precio.Total.Total >= filtros.Precio.minimo &&
-                    r.Precio.Total.Total <= filtros.Precio.maximo);
+                    (!filtros.Precio.minimo.HasValue || r.Precio.Total.Total >= filtros.Precio.minimo.Value) &&
+                    (!filtros.Precio.maximo.HasValue || r.Precio.Total.Total <= filtros.Precio.maximo.Value));
             }
 
             // 🔹 FUENTES

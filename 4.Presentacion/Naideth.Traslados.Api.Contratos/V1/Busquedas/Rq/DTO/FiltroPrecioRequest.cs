@@ -8,10 +8,10 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
     {
 
         [JsonPropertyName("minimo")]
-        public string minimo { get; set; }
+        public decimal? minimo { get; set; }
 
         [JsonPropertyName("maximo")]
-        public string maximo { get; set; } 
+        public decimal? maximo { get; set; } 
     }
 
 }

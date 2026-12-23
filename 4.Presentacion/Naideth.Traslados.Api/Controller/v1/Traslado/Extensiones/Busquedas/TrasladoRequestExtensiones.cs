@@ -102,12 +102,9 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                     null, null, 0, null, null, false, null);
             }
 
-            var culture = CultureInfo.InvariantCulture;// new CultureInfo("es-CO");
-
             // 🔸 Procesar rangos con validación
             var precio = ParseFiltroRango(
                 fil.Precio,
-                culture,
                 "Precio",
                 minPermitido: 0m
             );
@@ -162,7 +159,6 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
         }
         private static FiltroPrecioRequestDTO? ParseFiltroRango(
       FiltroPrecioRequest? filtro,
-      CultureInfo culture,
       string nombreCampo,
       decimal? minPermitido = null,
       decimal? maxPermitido = null)
@@ -170,185 +166,41 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
             if (filtro == null)
                 return null;
 
-            decimal? minimo = null;
-            decimal? maximo = null;
+            var minimo = filtro.minimo;
+            var maximo = filtro.maximo;
 
-            // 🔸 Parsear valor mínimo con el nuevo método flexible
-            if (!string.IsNullOrWhiteSpace(filtro.minimo))
-            {
-                var parsedMin = ParseToDecimal(filtro.minimo);
+            // 🔸 Validar contra límites permitidos
+            if (minimo.HasValue && minPermitido.HasValue && minimo.Value < minPermitido.Value)
+                throw new ArgumentException(
+                    $"{nombreCampo}: El valor mínimo {minimo.Value:N2} no puede ser menor que {minPermitido.Value:N2}"
+                );
 
-                if (!parsedMin.HasValue)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor mínimo '{filtro.minimo}' no es un número válido. " +
-                        $"Formatos aceptados: colombiano (12.769.987) o internacional (12,769.987)"
-                    );
-                }
+            if (minimo.HasValue && maxPermitido.HasValue && minimo.Value > maxPermitido.Value)
+                throw new ArgumentException(
+                    $"{nombreCampo}: El valor mínimo {minimo.Value:N2} no puede ser mayor que {maxPermitido.Value:N2}"
+                );
 
-                // Validar contra límites permitidos
-                if (minPermitido.HasValue && parsedMin.Value < minPermitido.Value)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor mínimo {parsedMin.Value:N2} no puede ser menor que {minPermitido.Value:N2}"
-                    );
-                }
+            if (maximo.HasValue && minPermitido.HasValue && maximo.Value < minPermitido.Value)
+                throw new ArgumentException(
+                    $"{nombreCampo}: El valor máximo {maximo.Value:N2} no puede ser menor que {minPermitido.Value:N2}"
+                );
 
-                if (maxPermitido.HasValue && parsedMin.Value > maxPermitido.Value)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor mínimo {parsedMin.Value:N2} no puede ser mayor que {maxPermitido.Value:N2}"
-                    );
-                }
-
-                minimo = parsedMin.Value;
-            }
-
-            // 🔸 Parsear valor máximo con el nuevo método flexible
-            if (!string.IsNullOrWhiteSpace(filtro.maximo))
-            {
-                var parsedMax = ParseToDecimal(filtro.maximo);
-
-                if (!parsedMax.HasValue)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor máximo '{filtro.maximo}' no es un número válido. " +
-                        $"Formatos aceptados: colombiano (12.769.987) o internacional (12,769.987)"
-                    );
-                }
-
-                // Validar contra límites permitidos
-                if (minPermitido.HasValue && parsedMax.Value < minPermitido.Value)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor máximo {parsedMax.Value:N2} no puede ser menor que {minPermitido.Value:N2}"
-                    );
-                }
-
-                if (maxPermitido.HasValue && parsedMax.Value > maxPermitido.Value)
-                {
-                    throw new ArgumentException(
-                        $"{nombreCampo}: El valor máximo {parsedMax.Value:N2} no puede ser mayor que {maxPermitido.Value:N2}"
-                    );
-                }
-
-                maximo = parsedMax.Value;
-            }
+            if (maximo.HasValue && maxPermitido.HasValue && maximo.Value > maxPermitido.Value)
+                throw new ArgumentException(
+                    $"{nombreCampo}: El valor máximo {maximo.Value:N2} no puede ser mayor que {maxPermitido.Value:N2}"
+                );
 
             // 🔸 Validar coherencia del rango
             if (minimo.HasValue && maximo.HasValue && minimo.Value > maximo.Value)
-            {
                 throw new ArgumentException(
                     $"{nombreCampo}: El valor mínimo ({minimo.Value:N2}) no puede ser mayor " +
                     $"que el máximo ({maximo.Value:N2})"
                 );
-            }
 
             if (!minimo.HasValue && !maximo.HasValue)
                 return null;
 
             return new FiltroPrecioRequestDTO(minimo, maximo);
-        }
-
-
-        public static decimal? ParseToDecimal(string valor)
-        {
-            if (string.IsNullOrWhiteSpace(valor))
-                return null;
-
-            valor = valor.Trim();
-
-
-            // 🔸 PASO 2: Parsear número limpio (sin sufijos)
-            return ParseNumeroLimpio(valor);
-        }
-
-        private static decimal? ParseNumeroLimpio(string valor)
-        {
-            // Eliminar espacios
-            valor = valor.Trim();
-
-            // 🔸 Intentar parsear directamente con cultura invariante
-            if (decimal.TryParse(valor, NumberStyles.Number, CultureInfo.InvariantCulture, out var result))
-                return result;
-
-            // 🔸 Intentar con cultura colombiana
-            if (decimal.TryParse(valor, NumberStyles.Number, new CultureInfo("es-CO"), out result))
-                return result;
-
-            // 🔸 Normalizar manualmente (quitar separadores de miles, estandarizar decimal)
-            var normalizado = NormalizarNumero(valor);
-            if (!string.IsNullOrEmpty(normalizado))
-            {
-                if (decimal.TryParse(normalizado, NumberStyles.Number, CultureInfo.InvariantCulture, out result))
-                    return result;
-            }
-
-            return null;
-        }
-
-        private static string NormalizarNumero(string valor)
-        {
-            // Eliminar caracteres no numéricos (excepto punto y coma)
-            var limpio = new string(valor.Where(c => char.IsDigit(c) || c == '.' || c == ',').ToArray());
-
-            if (string.IsNullOrEmpty(limpio))
-                return null;
-
-            // Contar separadores
-            var puntos = limpio.Count(c => c == '.');
-            var comas = limpio.Count(c => c == ',');
-
-            // 🔸 Caso 1: "12.769.987" o "12.769.987,50" (formato colombiano)
-            if (puntos >= 1 && comas <= 1)
-            {
-                // Si tiene coma decimal
-                if (comas == 1)
-                {
-                    var partes = limpio.Split(',');
-                    var parteEntera = partes[0].Replace(".", ""); // Quitar puntos de miles
-                    var parteDecimal = partes[1];
-                    return $"{parteEntera}.{parteDecimal}"; // Formato invariante
-                }
-                else // Sin decimales
-                {
-                    return limpio.Replace(".", ""); // Quitar puntos de miles
-                }
-            }
-
-            // 🔸 Caso 2: "12,769,987" o "12,769,987.50" (formato internacional)
-            if (comas >= 1 && puntos <= 1)
-            {
-                // Si tiene punto decimal
-                if (puntos == 1)
-                {
-                    var partes = limpio.Split('.');
-                    var parteEntera = partes[0].Replace(",", ""); // Quitar comas de miles
-                    var parteDecimal = partes[1];
-                    return $"{parteEntera}.{parteDecimal}"; // Formato invariante
-                }
-                else // Sin decimales
-                {
-                    return limpio.Replace(",", ""); // Quitar comas de miles
-                }
-            }
-
-            // 🔸 Caso 3: Sin separadores "12769987" o "12769987.50"
-            if (puntos == 0 && comas == 0)
-            {
-                return limpio; // Ya está en formato invariante
-            }
-
-            // 🔸 Caso 4: "12.769,987" (mezcla: punto miles, coma decimal)
-            if (puntos >= 1 && comas == 1 && limpio.IndexOf('.') < limpio.IndexOf(','))
-            {
-                var partes = limpio.Split(',');
-                var parteEntera = partes[0].Replace(".", "");
-                var parteDecimal = partes[1];
-                return $"{parteEntera}.{parteDecimal}";
-            }
-
-            return limpio;
         }
 
 

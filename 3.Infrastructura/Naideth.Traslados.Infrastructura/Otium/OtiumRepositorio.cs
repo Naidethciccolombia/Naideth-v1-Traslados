@@ -88,37 +88,70 @@ namespace Naideth.Traslados.Infrastructura.Otium
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                var rq = await ObjetoPeticionBusquedaAsync(peticion, credencial, TokenCancelacion).ConfigureAwait(false);
-                if (rq == null)
-                    return new ResponseDTO(Estado.ERROR, null);
+                // Cada grupo de trayectos se procesa como una busqueda independiente;
+                // las disponibilidades se consolidan al final.
+                var todasLasDisponibilidades = new List<DisponibilidadDTO>();
+                var algunGrupoProcesado = false;
 
-                var dataJson = JsonSerializer.Serialize(rq, OpcionesJsonPeticion);
-                var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaBusqueda}";
-
-                _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Otium BUSQUEDA = {dataJson}");
-
-                var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, dataJson, url, "POST", credencial, TokenCancelacion).ConfigureAwait(false);
-
-                if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                foreach (var grupoTrayectos in peticion.ObtenerGrupos())
                 {
-                    var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, error);
-                    return new ResponseDTO(Estado.ERROR, null);
+                    var numeroGrupo = grupoTrayectos[0].Grupo;
+
+                    try
+                    {
+                        var rq = await ObjetoPeticionBusquedaAsync(peticion, grupoTrayectos, credencial, TokenCancelacion).ConfigureAwait(false);
+                        if (rq == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Otium: no fue posible construir la peticion de busqueda del grupo {numeroGrupo}.");
+                            continue;
+                        }
+
+                        var dataJson = JsonSerializer.Serialize(rq, OpcionesJsonPeticion);
+                        var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaBusqueda}";
+
+                        _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Otium BUSQUEDA (grupo {numeroGrupo}) = {dataJson}");
+
+                        var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, dataJson, url, "POST", credencial, TokenCancelacion).ConfigureAwait(false);
+
+                        if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                        {
+                            var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Otium grupo {numeroGrupo}: {error}");
+                            continue;
+                        }
+
+                        _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, stopwatchTotal.Elapsed.TotalSeconds, $"Fin Peticion Otium BUSQUEDA (grupo {numeroGrupo}) = {Truncar(respuesta.Data?.ToString())}");
+
+                        var disponibilidades = await ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, grupoTrayectos, credencial).ConfigureAwait(false);
+                        if (disponibilidades == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Otium grupo {numeroGrupo}: no fue posible interpretar la respuesta.");
+                            continue;
+                        }
+
+                        algunGrupoProcesado = true;
+                        todasLasDisponibilidades.AddRange(disponibilidades);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Otium grupo {numeroGrupo}: {ex.Message}");
+                    }
                 }
 
-                _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, stopwatchTotal.Elapsed.TotalSeconds, $"Fin Peticion Otium BUSQUEDA = {Truncar(respuesta.Data?.ToString())}");
-
-                var disponibilidades = await ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, credencial).ConfigureAwait(false);
-                if (disponibilidades == null)
+                if (!algunGrupoProcesado)
                 {
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "No fue posible interpretar la respuesta de Otium.");
+                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "Otium: ninguno de los grupos de la busqueda pudo procesarse.");
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
                 stopwatchTotal.Stop();
-                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, disponibilidades.Count);
+                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, todasLasDisponibilidades.Count);
 
-                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, disponibilidades));
+                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todasLasDisponibilidades));
             }
             catch (OperationCanceledException)
             {
@@ -360,11 +393,10 @@ namespace Naideth.Traslados.Infrastructura.Otium
             return (rs.Mensaje ?? "El proveedor rechazo la cancelacion.", $"Otium rechazo la cancelacion: {rs.Mensaje ?? rs.Ok}");
         }
 
-        private async Task<BusquedaRq?> ObjetoPeticionBusquedaAsync(Busqueda peticion, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<BusquedaRq?> ObjetoPeticionBusquedaAsync(Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             var tokenAgencia = credencial.Clave;
             if (string.IsNullOrWhiteSpace(tokenAgencia))
@@ -386,7 +418,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
                 Apellido = ObtenerCredencial(credencial, "Apellido"),
                 Email = ObtenerCredencial(credencial, "Email"),
                 FechaDesde = trayectoIda.Fecha.ToString("yyyy-MM-dd"),
-                FechaHasta = trayectosOrdenados.Count > 1
+                FechaHasta = grupoTrayectos.Count > 1
                     ? trayectoVuelta.Fecha.ToString("yyyy-MM-dd")
                     : trayectoIda.Fecha.AddDays(1).ToString("yyyy-MM-dd"),
                 Origen = origen,
@@ -497,7 +529,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
             { "Accept", "application/json" }
         };
 
-        private async Task<List<DisponibilidadDTO>?> ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, IntegracionDTO credencial)
+        private async Task<List<DisponibilidadDTO>?> ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
             if (string.IsNullOrWhiteSpace(json))
                 return null;
@@ -512,9 +544,8 @@ namespace Naideth.Traslados.Infrastructura.Otium
                     .Select(o => (Opcion: o, TipoTraslado: "PRIVADO")))
                 .ToList();
 
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var tipoItemEsperado = peticion.AgregarRegreso ? 0 : ObtenerTipoItemEsperado(trayectoIda.Origen, trayectoIda.Destino);
+            var trayectoIda = grupoTrayectos.First();
+            var tipoItemEsperado = grupoTrayectos.Count > 1 ? 0 : ObtenerTipoItemEsperado(trayectoIda.Origen, trayectoIda.Destino);
 
             if (tipoItemEsperado.HasValue)
                 opciones = opciones.Where(o => o.Opcion.TipoItem == tipoItemEsperado.Value).ToList();
@@ -527,7 +558,7 @@ namespace Naideth.Traslados.Infrastructura.Otium
 
             var usuarioId = ExtraerUsuarioId(respuesta);
 
-            return opciones.Select(o => MapearOpcion(o.Opcion, peticion, credencial, usuarioId, o.TipoTraslado)).ToList();
+            return opciones.Select(o => MapearOpcion(o.Opcion, peticion, grupoTrayectos, credencial, usuarioId, o.TipoTraslado)).ToList();
         }
 
         private static string ExtraerUsuarioId(BusquedaRs respuesta)
@@ -572,11 +603,10 @@ namespace Naideth.Traslados.Infrastructura.Otium
             return null; // Aeropuerto -> aeropuerto: sin filtro
         }
 
-        private DisponibilidadDTO MapearOpcion(OpcionTrasladoRs opcion, Busqueda peticion, IntegracionDTO credencial, string usuarioId, string tipoTraslado)
+        private DisponibilidadDTO MapearOpcion(OpcionTrasladoRs opcion, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, string usuarioId, string tipoTraslado)
         {
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             var complementos = opcion.ComplementosObligatorios ?? new List<ComplementoObligatorioRs>();
             var importeComplementos = complementos.Sum(c => (c.TotalIn ?? 0m) + (c.TotalOut ?? 0m));
@@ -629,8 +659,9 @@ namespace Naideth.Traslados.Infrastructura.Otium
                 Plan = nombre,
                 Duracion = string.Empty,
                 Tipo = tipoTraslado,
-                FechaInicio = peticion.Inicio,
-                FechaSalida = peticion.Fin,
+                FechaInicio = trayectoIda.FechaHora,
+                FechaSalida = trayectoVuelta.FechaHora,
+                Grupo = grupoTrayectos[0].Grupo,
                 HoraInicio = horaInicio,
                 HoraSalida = horaSalida,
                 Imagen = opcion.Img ?? string.Empty,

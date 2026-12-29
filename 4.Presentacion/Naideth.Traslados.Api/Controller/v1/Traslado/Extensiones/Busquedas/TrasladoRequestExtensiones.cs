@@ -18,23 +18,32 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
 
             foreach (var trayecto in peticion.Trayectos)
             {
+                if (trayecto.Grupo.HasValue && trayecto.Grupo.Value < 1)
+                    throw new Exception(
+                        $"El grupo del trayecto {trayecto.Numero} debe ser mayor o igual a 1.");
+
                 if (trayecto.Fecha < DateTime.Today)
                     throw new Exception(
-                        $"La fecha del trayecto {trayecto.Numero} ({trayecto.Fecha:yyyy-MM-dd}) no puede ser menor a la fecha actual.");
+                        $"La fecha del trayecto {trayecto.Numero} (grupo {trayecto.Grupo ?? 1}) ({trayecto.Fecha:yyyy-MM-dd}) no puede ser menor a la fecha actual.");
 
                 if (!TimeSpan.TryParse(trayecto.Hora, out _))
                     throw new Exception(
-                        $"La hora del trayecto {trayecto.Numero} ({trayecto.Hora}) no es válida.");
+                        $"La hora del trayecto {trayecto.Numero} (grupo {trayecto.Grupo ?? 1}) ({trayecto.Hora}) no es válida.");
             }
 
             var trayectos = peticion.Trayectos
                 .OrderBy(t => t.Numero)
-                .Select(t => new TrayectoDTO(
-                    t.Numero,
-                    t.Fecha,
-                    t.Hora,
-                    new UbicacionDTO(t.IataOrigen.Origen, t.IataOrigen.Tipo),
-                    new UbicacionDTO(t.IataDestino.Origen, t.IataDestino.Tipo)))
+                .Select(t =>
+                {
+                    var grupo = t.Grupo ?? 1;
+                    return new TrayectoDTO(
+                        t.Numero,
+                        grupo,
+                        t.Fecha,
+                        t.Hora,
+                        new UbicacionDTO(t.IataOrigen.Origen, t.IataOrigen.Tipo),
+                        new UbicacionDTO(t.IataDestino.Origen, t.IataDestino.Tipo));
+                })
                 .ToList();
 
             return new BusquedaDTO(

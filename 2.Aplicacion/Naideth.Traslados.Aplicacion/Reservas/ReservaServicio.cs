@@ -113,7 +113,11 @@ namespace Naideth.Traslados.Aplicacion.Reservas
                     if (ListaCredenciales == null) throw new CredencialesNoDisponibles();
 
 
-                    var trayectos = cachedResult.busqueda.trayectos.Select(t => t.ToDominio()).ToList();
+                    var grupoDisponibilidad = cachedResult.disponibilidad?.Grupo ?? 0;
+                    var trayectos = cachedResult.busqueda.trayectos
+                        .Where(t => grupoDisponibilidad <= 0 || t.grupo == grupoDisponibilidad)
+                        .Select(t => t.ToDominio())
+                        .ToList();
 
                     var ubicacionIata = trayectos
                         .OrderBy(t => t.Numero)

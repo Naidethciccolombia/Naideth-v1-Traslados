@@ -7,6 +7,9 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonPropertyName("numero")]
         public required int Numero { get; set; }
 
+        [JsonPropertyName("grupo")]
+        public int? Grupo { get; set; }
+
         [JsonPropertyName("fecha")]
         public required DateTime Fecha { get; set; }
 

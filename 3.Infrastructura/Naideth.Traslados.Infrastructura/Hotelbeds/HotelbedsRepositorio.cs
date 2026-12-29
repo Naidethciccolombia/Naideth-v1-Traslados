@@ -95,40 +95,73 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                var url = await ConstruirUrlBusquedaAsync(peticion, credencial, TokenCancelacion).ConfigureAwait(false);
-                if (url == null)
-                    return new ResponseDTO(Estado.ERROR, null);
+                // Cada grupo de trayectos se procesa como una busqueda independiente
+                // (una URL por grupo); las disponibilidades se consolidan al final.
+                var todasLasDisponibilidades = new List<DisponibilidadDTO>();
+                var algunGrupoProcesado = false;
 
-                _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Hotelbeds BUSQUEDA = {url}");
-
-                var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, url, credencial, TokenCancelacion).ConfigureAwait(false);
-
-                if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                foreach (var grupoTrayectos in peticion.ObtenerGrupos())
                 {
-                    var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, error);
-                    return new ResponseDTO(Estado.ERROR, null);
+                    var numeroGrupo = grupoTrayectos[0].Grupo;
+
+                    try
+                    {
+                        var url = await ConstruirUrlBusquedaAsync(peticion, grupoTrayectos, credencial, TokenCancelacion).ConfigureAwait(false);
+                        if (url == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds: no fue posible construir la URL de busqueda del grupo {numeroGrupo}.");
+                            continue;
+                        }
+
+                        _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Hotelbeds BUSQUEDA (grupo {numeroGrupo}) = {url}");
+
+                        var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, url, credencial, TokenCancelacion).ConfigureAwait(false);
+
+                        if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                        {
+                            var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds grupo {numeroGrupo}: {error}");
+                            continue;
+                        }
+
+                        if (!EsExitoso(respuesta.StatusCode))
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds grupo {numeroGrupo} respondio con HTTP {(int)respuesta.StatusCode}.");
+                            continue;
+                        }
+
+                        _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, stopwatchTotal.Elapsed.TotalSeconds, $"Fin Peticion Hotelbeds BUSQUEDA (grupo {numeroGrupo}) = {Truncar(respuesta.Data?.ToString())}");
+
+                        var disponibilidades = ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, grupoTrayectos, credencial);
+                        if (disponibilidades == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds grupo {numeroGrupo}: no fue posible interpretar la respuesta.");
+                            continue;
+                        }
+
+                        algunGrupoProcesado = true;
+                        todasLasDisponibilidades.AddRange(disponibilidades);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds grupo {numeroGrupo}: {ex.Message}");
+                    }
                 }
 
-                if (!EsExitoso(respuesta.StatusCode))
+                if (!algunGrupoProcesado)
                 {
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Hotelbeds respondio con HTTP {(int)respuesta.StatusCode}.");
-                    return new ResponseDTO(Estado.ERROR, null);
-                }
-
-                _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, stopwatchTotal.Elapsed.TotalSeconds, $"Fin Peticion Hotelbeds BUSQUEDA = {Truncar(respuesta.Data?.ToString())}");
-
-                var disponibilidades = ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, credencial);
-                if (disponibilidades == null)
-                {
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "No fue posible interpretar la respuesta de Hotelbeds.");
+                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "Hotelbeds: ninguno de los grupos de la busqueda pudo procesarse.");
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
                 stopwatchTotal.Stop();
-                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, disponibilidades.Count);
+                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, todasLasDisponibilidades.Count);
 
-                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, disponibilidades));
+                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todasLasDisponibilidades));
             }
             catch (OperationCanceledException)
             {
@@ -445,11 +478,10 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 .FirstOrDefault(a => a.Code.Equals(codigo, StringComparison.OrdinalIgnoreCase))?.Valor?.ToString() ?? string.Empty;
         }
 
-        private async Task<string?> ConstruirUrlBusquedaAsync(Busqueda peticion, IntegracionDTO credencial, CancellationToken tokenCancelacion)
+        private async Task<string?> ConstruirUrlBusquedaAsync(Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, CancellationToken tokenCancelacion)
         {
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             var origen = await ObtenerUbicacionAsync(trayectoIda.Origen, peticion, credencial, "origen", tokenCancelacion).ConfigureAwait(false);
             var destino = await ObtenerUbicacionAsync(trayectoIda.Destino, peticion, credencial, "destino", tokenCancelacion).ConfigureAwait(false);
@@ -464,7 +496,7 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
 
             var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaBase}/{ObtenerIdioma(credencial)}/from/{origen.Value.Tipo}/{FormatearCodigoUbicacion(origen.Value)}/to/{destino.Value.Tipo}/{FormatearCodigoUbicacion(destino.Value)}/{outbound}";
 
-            if (trayectosOrdenados.Count > 1)
+            if (grupoTrayectos.Count > 1)
                 url += $"/{trayectoVuelta.FechaHora.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)}";
 
             url += $"/{adulto}/{nino}/{infante}";
@@ -558,15 +590,15 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 && double.TryParse(longitudCruda, NumberStyles.Float, CultureInfo.InvariantCulture, out longitud);
         }
 
-        private List<DisponibilidadDTO>? ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, IntegracionDTO credencial)
+        private List<DisponibilidadDTO>? ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
             if (string.IsNullOrWhiteSpace(json))
                 return null;
 
-            if (peticion.AgregarRegreso)
+            if (grupoTrayectos.Count > 1)
             {
                 _logger.ErrorLog(peticion.Referencia, peticion.IdBusqueda, "Busqueda", credencial.codigo,
-                    "Hotelbeds: la busqueda roundtrip no esta soportada todavia; la disponibilidad del proveedor solo devuelve el tramo de ida.");
+                    $"Hotelbeds: la busqueda roundtrip del grupo {grupoTrayectos[0].Grupo} no esta soportada todavia; la disponibilidad del proveedor solo devuelve el tramo de ida.");
                 return null;
             }
 
@@ -582,14 +614,13 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 return new List<DisponibilidadDTO>();
             }
 
-            return servicios.Select(s => MapearServicio(s, peticion, credencial)).ToList();
+            return servicios.Select(s => MapearServicio(s, peticion, grupoTrayectos, credencial)).ToList();
         }
 
-        private DisponibilidadDTO MapearServicio(ServicioTrasladoHotelbedsRs servicio, Busqueda peticion, IntegracionDTO credencial)
+        private DisponibilidadDTO MapearServicio(ServicioTrasladoHotelbedsRs servicio, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             var importe = servicio.Price?.TotalAmount ?? 0m;
             var moneda = string.IsNullOrWhiteSpace(servicio.Price?.CurrencyId) ? peticion.Moneda : servicio.Price.CurrencyId;
@@ -652,8 +683,9 @@ namespace Naideth.Traslados.Infrastructura.Hotelbeds
                 Plan = nombre,
                 Duracion = string.Empty,
                 Tipo = servicio.TransferType?.ToUpperInvariant() switch { "PRIVATE" => "PRIVADO", "SHARED" => "COMPARTIDO", _ => string.Empty },
-                FechaInicio = peticion.Inicio,
-                FechaSalida = peticion.Fin,
+                FechaInicio = trayectoIda.FechaHora,
+                FechaSalida = trayectoVuelta.FechaHora,
+                Grupo = grupoTrayectos[0].Grupo,
                 HoraInicio = horaInicio,
                 HoraSalida = horaSalida,
                 Imagen = servicio.Content?.Images?.FirstOrDefault()?.Url ?? string.Empty,

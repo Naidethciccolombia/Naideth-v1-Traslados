@@ -102,35 +102,68 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                var rq = await ObjetoPeticionBusquedaAsync(peticion, credencial, TokenCancelacion).ConfigureAwait(false);
-                if (rq == null)
-                    return new ResponseDTO(Estado.ERROR, null);
+                // Cada grupo de trayectos se procesa como una cotizacion independiente;
+                // las disponibilidades se consolidan al final.
+                var todasLasDisponibilidades = new List<DisponibilidadDTO>();
+                var algunGrupoProcesado = false;
 
-                var dataJson = JsonSerializer.Serialize(rq, OpcionesJson);
-                var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaCotizar}?currency={peticion.Moneda}&language={ObtenerIdioma(credencial)}";
-
-                _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Civitatis COTIZAR = {dataJson}");
-
-                var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, dataJson, url, "POST", credencial, TokenCancelacion).ConfigureAwait(false);
-
-                if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                foreach (var grupoTrayectos in peticion.ObtenerGrupos())
                 {
-                    var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, error);
-                    return new ResponseDTO(Estado.ERROR, null);
+                    var numeroGrupo = grupoTrayectos[0].Grupo;
+
+                    try
+                    {
+                        var rq = await ObjetoPeticionBusquedaAsync(peticion, grupoTrayectos, credencial, TokenCancelacion).ConfigureAwait(false);
+                        if (rq == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Civitatis: no fue posible construir la cotizacion del grupo {numeroGrupo}.");
+                            continue;
+                        }
+
+                        var dataJson = JsonSerializer.Serialize(rq, OpcionesJson);
+                        var url = $"{credencial.EndPoint.TrimEnd('/')}{RutaCotizar}?currency={peticion.Moneda}&language={ObtenerIdioma(credencial)}";
+
+                        _logger.FinPeticionGds(peticion.Referencia, idBusqueda, evento, credencial.codigo, 0, $"Inicio Peticion Civitatis COTIZAR (grupo {numeroGrupo}) = {dataJson}");
+
+                        var respuesta = await EjecutarPeticionAsync(idBusqueda, peticion.Referencia, dataJson, url, "POST", credencial, TokenCancelacion).ConfigureAwait(false);
+
+                        if (respuesta == null || respuesta.Status == false || respuesta.Ex != null)
+                        {
+                            var error = respuesta?.Ex?.Message ?? "Sin respuesta del proveedor";
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Civitatis grupo {numeroGrupo}: {error}");
+                            continue;
+                        }
+
+                        var disponibilidades = await ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, grupoTrayectos, credencial, TokenCancelacion).ConfigureAwait(false);
+                        if (disponibilidades == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Civitatis grupo {numeroGrupo}: no fue posible interpretar la respuesta.");
+                            continue;
+                        }
+
+                        algunGrupoProcesado = true;
+                        todasLasDisponibilidades.AddRange(disponibilidades);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"Civitatis grupo {numeroGrupo}: {ex.Message}");
+                    }
                 }
 
-                var disponibilidades = await ProcesarRespuestaBusquedaAsync(respuesta.Data?.ToString(), peticion, credencial, TokenCancelacion).ConfigureAwait(false);
-                if (disponibilidades == null)
+                if (!algunGrupoProcesado)
                 {
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "No fue posible interpretar la respuesta de Civitatis.");
+                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "Civitatis: ninguno de los grupos de la busqueda pudo procesarse.");
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
                 stopwatchTotal.Stop();
-                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, disponibilidades.Count);
+                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, todasLasDisponibilidades.Count);
 
-                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, disponibilidades));
+                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todasLasDisponibilidades));
             }
             catch (OperationCanceledException)
             {
@@ -201,12 +234,11 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             }
         }
 
-        private async Task<CotizarRq?> ObjetoPeticionBusquedaAsync(Busqueda peticion, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<CotizarRq?> ObjetoPeticionBusquedaAsync(Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
-            var esIdaYVuelta = peticion.AgregarRegreso || trayectosOrdenados.Count > 1;
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
+            var esIdaYVuelta = grupoTrayectos.Count > 1;
 
             var origen = await ObtenerUbicacionAsync(trayectoIda.Origen, peticion, credencial, TokenCancelacion).ConfigureAwait(false);
             var destino = await ObtenerUbicacionAsync(trayectoIda.Destino, peticion, credencial, TokenCancelacion).ConfigureAwait(false);
@@ -387,7 +419,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 ctsTimeout.Token, TimeOutSegundos, false).ConfigureAwait(false);
         }
 
-        private async Task<List<DisponibilidadDTO>?> ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<List<DisponibilidadDTO>?> ProcesarRespuestaBusquedaAsync(string? json, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
             if (string.IsNullOrWhiteSpace(json))
                 return null;
@@ -408,7 +440,7 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
 
             foreach (var cotizacion in respuesta.Quotes ?? new List<CotizacionRs>())
             {
-                var disponibilidad = MapearCotizacion(cotizacion, peticion, credencial);
+                var disponibilidad = MapearCotizacion(cotizacion, peticion, grupoTrayectos, credencial);
                 if (disponibilidad != null)
                     lista.Add(disponibilidad);
             }
@@ -477,16 +509,19 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
             return ttl > TimeSpan.Zero ? ttl : TimeSpan.Zero;
         }
 
+        // Sobrecarga legada para PreReserva: la busqueda llega filtrada con un solo grupo.
         private DisponibilidadDTO? MapearCotizacion(CotizacionRs cotizacion, Busqueda peticion, IntegracionDTO credencial)
+            => MapearCotizacion(cotizacion, peticion, peticion.ObtenerGrupos().First(), credencial);
+
+        private DisponibilidadDTO? MapearCotizacion(CotizacionRs cotizacion, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
             var segmentos = cotizacion.Segments ?? new List<TramoCotizacionRs>();
             var segmento = segmentos.FirstOrDefault();
             if (segmento == null)
                 return null;
 
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             var importe = (cotizacion.Price?.Total?.Amount ?? 0) / 100m;
             var moneda = cotizacion.Price?.Total?.Currency ?? peticion.Moneda;
@@ -546,8 +581,9 @@ namespace Naideth.Traslados.Infrastructura.Civitatis
                 Plan = nombreConcepto,
                 Duracion = string.Empty,
                 Tipo = segmento.Service?.Type?.ToUpperInvariant() switch { "PRIVATE" => "PRIVADO", "SHARED" => "COMPARTIDO", _ => string.Empty },
-                FechaInicio = peticion.Inicio,
-                FechaSalida = peticion.Fin,
+                FechaInicio = trayectoIda.FechaHora,
+                FechaSalida = trayectoVuelta.FechaHora,
+                Grupo = grupoTrayectos[0].Grupo,
                 HoraInicio = horaInicio,
                 HoraSalida = horaSalida,
                 Imagen = imagen,

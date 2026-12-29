@@ -20,6 +20,14 @@ namespace Naideth.Traslados.Dominio.Busquedas
         public DateTime Fin => Trayectos.OrderBy(t => t.Numero).LastOrDefault()?.FechaHora ?? default;
         public bool AgregarRegreso => Trayectos.Count > 1;
 
+        public List<List<Trayecto>> ObtenerGrupos() =>
+            Trayectos.GroupBy(t => t.Grupo)
+                     .OrderBy(g => g.Key)
+                     .Select(g => g.OrderBy(t => t.Numero).ToList())
+                     .ToList();
+
+        public bool EsIdaYVuelta(int grupo) => Trayectos.Count(t => t.Grupo == grupo) > 1;
+
         private Busqueda(Guid idBusqueda, List<Trayecto> trayectos, string paisDestino, string moneda, string referencia, bool incluida, decimal markUps)
         {
             IdBusqueda = idBusqueda;

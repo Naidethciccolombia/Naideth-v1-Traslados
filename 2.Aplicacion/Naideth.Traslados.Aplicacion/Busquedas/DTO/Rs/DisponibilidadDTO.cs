@@ -19,6 +19,8 @@ namespace Naideth.Traslados.Aplicacion.Busquedas.DTO.Rs
         public string Plan { get; set; } = string.Empty;
         public string Duracion { get; set; } = string.Empty;
         public string Tipo { get; set; } = string.Empty;
+        // 0 = legado (todos los trayectos); > 0 identifica el grupo de trayectos de esta disponibilidad
+        public int Grupo { get; set; }
         public DateTime FechaInicio { get; set; }
         public DateTime FechaSalida { get; set; }
         public string? HoraInicio { get; set; }

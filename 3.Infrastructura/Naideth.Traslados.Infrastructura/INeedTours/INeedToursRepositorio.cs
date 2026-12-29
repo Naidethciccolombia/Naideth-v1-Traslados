@@ -159,26 +159,56 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todas));
                 */
 
-                var rq = await ObjetoPeticionBusqueda(peticion, credencial, TokenCancelacion);
-                var dataXml = rq.SerializarXml();
+                // Cada grupo de trayectos se procesa como un SEARCH SOAP independiente;
+                // las disponibilidades se consolidan al final.
+                var todasLasDisponibilidades = new List<DisponibilidadDTO>();
+                var algunGrupoProcesado = false;
 
-                var (xmlRespuesta, _) = await EnviarSoapAsync(idBusqueda, peticion.Referencia, evento, "Peticion INeedTours SEARCH", dataXml, credencial, TokenCancelacion).ConfigureAwait(false);
-
-                if (xmlRespuesta == null)
-                    return new ResponseDTO(Estado.ERROR, null);
-
-                stopwatchTotal.Stop();
-
-                var disponibilidades = ProcesarRespuestaBusqueda(xmlRespuesta, peticion, credencial);
-                if (disponibilidades == null)
+                foreach (var grupoTrayectos in peticion.ObtenerGrupos())
                 {
-                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "No fue posible interpretar la respuesta de INeedTours.");
+                    var numeroGrupo = grupoTrayectos[0].Grupo;
+
+                    try
+                    {
+                        var rq = await ObjetoPeticionBusqueda(peticion, grupoTrayectos, credencial, TokenCancelacion);
+                        var dataXml = rq.SerializarXml();
+
+                        var (xmlRespuesta, _) = await EnviarSoapAsync(idBusqueda, peticion.Referencia, evento, $"Peticion INeedTours SEARCH (grupo {numeroGrupo})", dataXml, credencial, TokenCancelacion).ConfigureAwait(false);
+
+                        if (xmlRespuesta == null)
+                            continue;
+
+                        var disponibilidadesGrupo = ProcesarRespuestaBusqueda(xmlRespuesta, peticion, grupoTrayectos, credencial);
+                        if (disponibilidadesGrupo == null)
+                        {
+                            _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"INeedTours grupo {numeroGrupo}: no fue posible interpretar la respuesta.");
+                            continue;
+                        }
+
+                        algunGrupoProcesado = true;
+                        todasLasDisponibilidades.AddRange(disponibilidadesGrupo.Disponibilidades ?? new List<DisponibilidadDTO>());
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, $"INeedTours grupo {numeroGrupo}: {ex.Message}");
+                    }
+                }
+
+                if (!algunGrupoProcesado)
+                {
+                    _logger.ErrorLog(peticion.Referencia, idBusqueda, evento, credencial.codigo, "INeedTours: ninguno de los grupos de la busqueda pudo procesarse.");
                     return new ResponseDTO(Estado.ERROR, null);
                 }
 
-                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, disponibilidades.Disponibilidades?.Count ?? 0);
+                stopwatchTotal.Stop();
 
-                return new ResponseDTO(Estado.OK, disponibilidades);
+                _logger.Respuesta(peticion.Referencia, idBusqueda, evento, stopwatchTotal.Elapsed.TotalSeconds, todasLasDisponibilidades.Count);
+
+                return new ResponseDTO(Estado.OK, new DisponibilidadesDTO(credencial.CodigoIntegrador, credencial.nombre, todasLasDisponibilidades));
             }
             catch (OperationCanceledException)
             {
@@ -467,7 +497,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             return rq;
         }
 
-        private async Task<SearchRq> ObjetoPeticionBusqueda(Busqueda peticion, IntegracionDTO credencial, CancellationToken TokenCancelacion)
+        private async Task<SearchRq> ObjetoPeticionBusqueda(Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial, CancellationToken TokenCancelacion)
         {
             var idioma = ObtenerIdioma(credencial);
 
@@ -491,14 +521,13 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 }
             }
 
-            var trayectosOrdenados = peticion.Trayectos.OrderBy(t => t.Numero).ToList();
-            var trayectoIda = trayectosOrdenados.First();
-            var trayectoVuelta = trayectosOrdenados.Last();
+            var trayectoIda = grupoTrayectos.First();
+            var trayectoVuelta = grupoTrayectos.Last();
 
             objRequest.StayDateRange.Start = trayectoIda.Fecha.ToString("yyyy-MM-dd");
             objRequest.StayDateRange.End = trayectoVuelta.Fecha.ToString("yyyy-MM-dd");
 
-            var esIdaYVuelta = peticion.AgregarRegreso || trayectosOrdenados.Count > 1;
+            var esIdaYVuelta = grupoTrayectos.Count > 1;
 
             objRequest.TransferOptions.Type = esIdaYVuelta ? "ROUNDTRIP" : "ONEWAYTRIP";
             objRequest.TransferOptions.LocationOriginTime = trayectoIda.ObtenerHora().ToString(@"hh\:mm");
@@ -593,7 +622,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
             return (latitud, longitud);
         }
 
-        private DisponibilidadesDTO? ProcesarRespuestaBusqueda(string xmlRespuesta, Busqueda peticion, IntegracionDTO credencial)
+        private DisponibilidadesDTO? ProcesarRespuestaBusqueda(string xmlRespuesta, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
             XDocument doc;
 
@@ -635,7 +664,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                     .FirstOrDefault(e => e.Name.LocalName == NodoConcepts)?
                     .Elements().Where(e => e.Name.LocalName == "AvailResponseV2Concept") ?? Enumerable.Empty<XElement>())
                 {
-                    var disponibilidad = MapearConcepto(concepto, productoAvail, echoToken, totalPax, peticion, credencial);
+                    var disponibilidad = MapearConcepto(concepto, productoAvail, echoToken, totalPax, peticion, grupoTrayectos, credencial);
 
                     if (disponibilidad != null)
                         disponibilidades.Add(disponibilidad);
@@ -673,7 +702,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 DecimalElemento(precioDesde, "Price"));
         }
 
-        private static DisponibilidadDTO? MapearConcepto(XElement concepto, ProductoAvail producto, string echoToken, int totalPax, Busqueda peticion, IntegracionDTO credencial)
+        private static DisponibilidadDTO? MapearConcepto(XElement concepto, ProductoAvail producto, string echoToken, int totalPax, Busqueda peticion, List<Trayecto> grupoTrayectos, IntegracionDTO credencial)
         {
             var conceptoBookingCode = Valor(concepto, NodoConceptBookingCode);
 
@@ -754,7 +783,7 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 .Elements().Where(e => e.Name.LocalName == "AvailResponseV2Avail").ToList() ?? new List<XElement>();
 
             // Avail de la fecha solicitada (BOOK espera el Hour devuelto en BookOptions).
-            var fechaBusqueda = peticion.Inicio.ToString("yyyy-MM-dd");
+            var fechaBusqueda = grupoTrayectos.First().Fecha.ToString("yyyy-MM-dd");
             var disponibilidadConcepto = fechasDisponibilidad.FirstOrDefault(a => a.Attribute("Date")?.Value == fechaBusqueda) ?? fechasDisponibilidad.FirstOrDefault();
             var estadoDisponibilidad = disponibilidadConcepto?.Attribute("Availability")?.Value ?? string.Empty;
             var horaDisponibilidad = disponibilidadConcepto?.Attribute("Hour")?.Value ?? string.Empty;
@@ -788,8 +817,9 @@ namespace Naideth.Traslados.Infrastructura.INeedTours
                 Plan = nombreConcepto ?? string.Empty,
                 Duracion = producto.Dias,
                 Tipo = InferirTipoTraslado(producto.ProductTypeCode, producto.Nombre, producto.Categoria, nombreConcepto),
-                FechaInicio = peticion.Inicio,
-                FechaSalida = peticion.Fin,
+                FechaInicio = grupoTrayectos.First().FechaHora,
+                FechaSalida = grupoTrayectos.Last().FechaHora,
+                Grupo = grupoTrayectos[0].Grupo,
                 HoraInicio = horaRecogida,
                 HoraSalida = horaEntrega,
                 Imagen = imagen,

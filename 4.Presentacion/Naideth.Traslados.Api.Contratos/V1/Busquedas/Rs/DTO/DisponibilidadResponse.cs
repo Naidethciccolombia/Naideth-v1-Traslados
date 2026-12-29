@@ -37,6 +37,9 @@ namespace Naideth.Traslados.Api.Contratos.V1.Busquedas.Rs
         [JsonPropertyName("fuente")]
         public required string Fuente { get; set; }
 
+        [JsonPropertyName("grupo")]
+        public int Grupo { get; set; }
+
         //[Required]
         //[JsonPropertyName("tarifas")]
         //public required List<TarifaResponse> Tarifas { get; set; }

@@ -100,6 +100,7 @@ namespace Naideth.Traslados.Api.Controllers.v1.Traslado.Extensiones.Busquedas
                     Imagen = p.Imagen,
                     Precio = p.Precio?.ToPrecioResponseDTO() ?? new PrecioResponse(),
                     Fuente = p.Source,
+                    Grupo = p.Grupo,
                     // Tarifas = p.Tarifas?.ToTarifaResponseDTO() ?? new List<TarifaResponse>()
 
                 }).ToList();
